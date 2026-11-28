@@ -10,6 +10,17 @@
 - **AI 상대**: alpha-beta 가지치기를 적용한 minimax, 탐색 깊이 조절 가능
 - **편한 입력**: UCI 표기(`e2e4`)와 SAN 표기(`Nf3`, `O-O`) 모두 지원
 
+## 🌐 브라우저에서 바로 플레이
+
+설치 없이 아래 링크에서 바로 플레이할 수 있습니다.
+
+**👉 https://dowon-kang.github.io/chess/**
+
+- 기물을 클릭한 뒤 이동할 칸을 클릭하면 됩니다.
+- 내 색(백/흑)과 AI 난이도(쉬움/보통/어려움)를 고를 수 있고, 무르기와 기보 보기를 지원합니다.
+- 웹 버전은 [Pyodide](https://pyodide.org)로 이 저장소의 `engine.py`, `ai.py`를 브라우저에서 그대로 실행합니다. 그래서 규칙과 AI가 CLI 버전과 똑같습니다.
+- 첫 접속 때는 Python 런타임을 내려받느라 10초 정도 걸릴 수 있습니다.
+
 ## 요구 사항
 
 - Python 3.10 이상
@@ -65,6 +76,8 @@ chess/
 ├── engine.py       # 보드, 합법 수 생성, 게임 종료 판정
 ├── ai.py           # alpha-beta minimax AI
 ├── play.py         # CLI 대국 프로그램
+├── index.html      # 웹 버전 UI
+├── worker.js       # 웹 버전: Pyodide로 엔진·AI를 실행하는 Web Worker
 └── INTERFACE.md    # 엔진과 AI 사이의 API 명세
 ```
 
