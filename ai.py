@@ -5,6 +5,7 @@ from engine import Board, Move
 
 _MATERIAL = {"p": 100, "n": 320, "b": 330, "r": 500, "q": 900, "k": 0}
 _MATE = 100_000
+_QUIESCENCE_DEPTH = 4
 _CENTER = (-3, -2, -1, 0, 0, -1, -2, -3)
 _PAWN_ADVANCE = (0, 0, 5, 10, 20, 35, 55, 0)
 
@@ -43,53 +44,93 @@ def _evaluate(board):
     return score if board.turn == "w" else -score
 
 
-def _ordered_moves(board):
+def _victim(board, move):
+    victim = board.squares[move.to]
+    if victim is None and move.to == board.ep and board.squares[move.frm] in "Pp":
+        return "p"
+    return victim
+
+
+def _ordered_moves(board, moves, killer=None):
     def priority(move):
-        victim = board.squares[move.to]
-        attacker = board.squares[move.frm].lower()
-        if victim is None and attacker == "p" and move.frm % 8 != move.to % 8:
-            victim = "p"  # A legal diagonal pawn move to an empty square is en passant.
-        capture = 10 * _MATERIAL[victim.lower()] - _MATERIAL[attacker] if victim else 0
+        victim = _victim(board, move)
+        if victim is None and move.promo is None:
+            return (1,) if killer is not None and move == killer else (0,)
         promotion = _MATERIAL[move.promo] - _MATERIAL["p"] if move.promo else 0
-        return bool(victim or move.promo), capture + promotion
+        if victim is None:
+            return (2, promotion)
+        attacker = board.squares[move.frm].lower()
+        # A king capture comes last among attackers of the same victim.
+        attacker_value = 1_000 if attacker == "k" else _MATERIAL[attacker]
+        return (3, _MATERIAL[victim.lower()], -attacker_value, promotion)
 
-    return sorted(board.legal_moves(), key=priority, reverse=True)
+    return sorted(moves, key=priority, reverse=True)
 
 
-def _search(board, depth, ply, alpha, beta):
-    """Use negamax, the symmetric form of minimax."""
-    if board.is_game_over():
-        return ply - _MATE if board.is_checkmate() else 0
-    if depth == 0:
-        return _evaluate(board)
+def _is_draw(board):
+    return board.halfmove >= 100 or board.is_threefold() or board.is_insufficient_material()
 
+
+def _search(board, depth, ply, alpha, beta, killers):
+    """Search captures at the horizon and allow all legal replies to check."""
+    draw = _is_draw(board)
+    at_horizon = depth <= 0
+    captures_only = at_horizon and not board.in_check()
     best = -_MATE
-    for move in _ordered_moves(board):
-        board.push(move)
+    if captures_only and not draw:
+        best = _evaluate(board)
+        alpha = max(alpha, best)
+
+    # Even a stand-pat cutoff needs one legal move to rule out stalemate.
+    probe_only = draw or (captures_only and (alpha >= beta or depth <= -_QUIESCENCE_DEPTH))
+    moves = board.pseudo_moves()
+    if not probe_only:
+        moves = _ordered_moves(board, moves, killers.get(ply) if depth > 0 else None)
+
+    white = board.turn == "w"
+    has_legal_move = False
+    for move in moves:
+        capture = _victim(board, move) is not None
+        search_move = not probe_only and (capture or not captures_only)
+        board.push(move, _record=search_move)
         try:
-            score = -_search(board, depth - 1, ply + 1, -beta, -alpha)
+            if board.is_attacked(board.king_sq(white), not white):
+                continue
+            has_legal_move = True
+            if draw:
+                return 0
+            if not search_move:
+                return best  # Captures precede quiet moves in the ordered list.
+            score = -_search(board, depth - 1, ply + 1, -beta, -alpha, killers)
         finally:
-            board.pop()
+            board.pop(_record=search_move)
 
         best = max(best, score)
         alpha = max(alpha, score)
         if alpha >= beta:
+            if depth > 0 and not capture and move.promo is None:
+                killers[ply] = move
             break
+    if not has_legal_move:
+        # Prefer delivering mate sooner and delaying an unavoidable loss.
+        return ply - _MATE if board.in_check() else 0
     return best
 
 
 def choose_move(board: Board, depth: int = 3) -> Move | None:
     """Return a best legal move, or None when the game is over."""
-    if board.is_game_over():
+    moves = board.legal_moves()
+    if not moves or _is_draw(board):
         return None
 
     remaining_depth = max(1, depth) - 1
+    killers = {}
     best_move = None
     best_score = -_MATE
-    for move in _ordered_moves(board):
+    for move in _ordered_moves(board, moves):
         board.push(move)
         try:
-            score = -_search(board, remaining_depth, 1, -_MATE, -best_score)
+            score = -_search(board, remaining_depth, 1, -_MATE, -best_score, killers)
         finally:
             board.pop()
 
@@ -113,12 +154,12 @@ if __name__ == "__main__":
     mate.push(choose_move(mate))
     assert mate.is_checkmate()
     assert choose_move(mate) is None
-    assert _search(mate, 0, 1, -_MATE, _MATE) < _search(
-        mate, 0, 3, -_MATE, _MATE
+    assert _search(mate, 0, 1, -_MATE, _MATE, {}) < _search(
+        mate, 0, 3, -_MATE, _MATE, {}
     )
 
     draw = Board("7k/8/6K1/8/8/8/8/8 b - - 0 1")
     assert choose_move(draw) is None
-    assert _search(draw, 0, 1, -_MATE, _MATE) == 0
+    assert _search(draw, 0, 1, -_MATE, _MATE, {}) == 0
 
     print("Self-test passed.")
