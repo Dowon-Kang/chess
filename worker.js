@@ -11,17 +11,6 @@ sans = []          # SAN of every move played, parallel to board.history
 start_fen = None   # set when the game started from a custom position
 start = (1, False) # (fullmove number, black moves first) of the starting position
 
-def captured():
-    # Each history entry is (move, piece, captured, ..., ep_capture_square).
-    out = []
-    for entry in board.history:
-        piece, victim, ep_sq = entry[1], entry[2], entry[7]
-        if victim:
-            out.append(victim)
-        elif ep_sq is not None:
-            out.append("p" if piece.isupper() else "P")
-    return out
-
 def state():
     legal = [str(m) for m in board.legal_moves()]
     last = board.history[-1][0] if board.history else None
@@ -36,7 +25,7 @@ def state():
         "last": str(last) if last else None,
         "sans": sans,
         "fen": board.fen(),
-        "captured": captured(),
+        "captured": board.captured_pieces(),
         "startMove": start[0],
         "blackFirst": start[1],
     })
@@ -45,18 +34,25 @@ def _push(m):
     sans.append(board.san(m))
     board.push(m)
 
+def _check_position(b):
+    if b.squares.count("K") != 1 or b.squares.count("k") != 1:
+        raise ValueError("FEN must have exactly one king per side")
+    if any(b.squares[i] in ("P", "p") for i in list(range(8)) + list(range(56, 64))):
+        raise ValueError("FEN has a pawn on the first or last rank")
+    w = b.turn == "w"
+    if b.is_attacked(b.king_sq(not w), w):
+        raise ValueError("the side not to move is in check")
+
 def new_game(fen=None):
+    # Build and validate the new position fully before touching the current game,
+    # so a rejected FEN leaves the worker and the page showing the same position.
     global board, sans, start_fen, start
+    new = Board(fen) if fen else Board()
     if fen:
-        test = Board(fen)              # raises on a malformed FEN, keeping the current game
-        if test.squares.count("K") != 1 or test.squares.count("k") != 1:
-            raise ValueError("FEN must have exactly one king per side")
-        board = test
-    else:
-        board = Board()
-    start_fen = board.fen() if fen else None
-    start = (board.fullmove, board.turn == "b")
-    sans = []
+        _check_position(new)
+    board, sans = new, []
+    start_fen = new.fen() if fen else None
+    start = (new.fullmove, new.turn == "b")
     return state()
 
 def play(uci):
