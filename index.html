@@ -18,13 +18,13 @@
   .app { display: flex; gap: 20px; flex-wrap: wrap; justify-content: center; align-items: flex-start; }
   .board-wrap { position: relative; }
   .board {
-    display: grid; grid-template-columns: repeat(8, 1fr);
+    display: grid; grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(8, 1fr);
     width: min(88vw, 560px); aspect-ratio: 1; border-radius: 4px; overflow: hidden;
     box-shadow: 0 8px 30px rgba(0,0,0,.4); user-select: none;
   }
   .sq {
     position: relative; display: flex; align-items: center; justify-content: center;
-    font-size: min(9.5vw, 56px); line-height: 1; cursor: pointer;
+    font-size: min(9.5vw, 56px); line-height: 1; cursor: pointer; min-width: 0; min-height: 0; overflow: hidden;
   }
   .sq.l { background: var(--light); } .sq.d { background: var(--dark); }
   .sq.last::before { content: ""; position: absolute; inset: 0; background: var(--last); }
@@ -128,7 +128,7 @@ const boardEl = $("board"), overlay = $("overlay"), statusEl = $("status");
 
 let S = null;               // game state from the engine
 let myColor = "w", depth = 2, selected = null, thinking = false;
-let history = [];           // UCI moves played this game
+let moveList = [];           // UCI moves played this game
 let pendingColor = "w";
 
 // ---- worker RPC ----
@@ -178,7 +178,7 @@ function render() {
     }
   }
   renderStatus(); renderMoves();
-  $("undoBtn").disabled = thinking || history.length === 0;
+  $("undoBtn").disabled = thinking || moveList.length === 0;
 }
 
 function renderStatus() {
@@ -199,9 +199,9 @@ function renderStatus() {
 
 function renderMoves() {
   const el = $("moves"); el.innerHTML = "";
-  for (let i = 0; i < history.length; i += 2) {
+  for (let i = 0; i < moveList.length; i += 2) {
     el.insertAdjacentHTML("beforeend",
-      `<span class="n">${i / 2 + 1}.</span><span>${history[i]}</span><span>${history[i + 1] || ""}</span>`);
+      `<span class="n">${i / 2 + 1}.</span><span>${moveList[i]}</span><span>${moveList[i + 1] || ""}</span>`);
   }
   el.scrollTop = el.scrollHeight;
 }
@@ -241,7 +241,7 @@ function askPromotion(cands) {
 
 async function playMove(uci) {
   const r = await call({ cmd: "play", uci });
-  S = r.state; history.push(uci); render();
+  S = r.state; moveList.push(uci); render();
   await maybeAI();
 }
 
@@ -250,23 +250,23 @@ async function maybeAI() {
   thinking = true; render();
   await new Promise((r) => setTimeout(r, 50));
   const r = await call({ cmd: "ai", depth });
-  history.push(r.move); S = r.state; thinking = false; render();
+  moveList.push(r.move); S = r.state; thinking = false; render();
 }
 
 async function newGame() {
   if (thinking) return;
-  myColor = pendingColor; selected = null; history = [];
+  myColor = pendingColor; selected = null; moveList = [];
   S = (await call({ cmd: "new" })).state; render();
   await maybeAI();
 }
 
 async function undo() {
-  if (thinking || !history.length) return;
+  if (thinking || !moveList.length) return;
   // undo back to my turn: one ply if AI hasn't moved yet (game over on my move), otherwise two
   const n = S.turn === myColor ? 2 : 1;
-  const k = Math.min(n, history.length);
+  const k = Math.min(n, moveList.length);
   S = (await call({ cmd: "undo", n: k })).state;
-  history.splice(-k); selected = null; render();
+  moveList.splice(-k); selected = null; render();
   await maybeAI();  // if we undid to AI's turn (e.g. playing black from start)
 }
 
