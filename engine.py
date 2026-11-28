@@ -68,6 +68,28 @@ class Board:
     def _key(self):
         return (tuple(self.squares), self.turn, self.castling, self.ep)
 
+    def fen(self) -> str:
+        """Return the current position as a six-field FEN."""
+        ranks = []
+        for start in range(56, -1, -8):
+            rank = []
+            empty = 0
+            for piece in self.squares[start:start + 8]:
+                if piece is None:
+                    empty += 1
+                    continue
+                if empty:
+                    rank.append(str(empty))
+                    empty = 0
+                rank.append(piece)
+            if empty:
+                rank.append(str(empty))
+            ranks.append("".join(rank))
+        placement = "/".join(ranks)
+        castling = self.castling or "-"
+        ep = sq_name(self.ep) if self.ep is not None else "-"
+        return f"{placement} {self.turn} {castling} {ep} {self.halfmove} {self.fullmove}"
+
     # ---------- attacks ----------
     def is_attacked(self, sq, by_white):
         f, r = sq % 8, sq // 8
@@ -286,6 +308,45 @@ class Board:
         return "In progress"
 
     # ---------- display / parsing ----------
+    def san(self, move: Move) -> str:
+        """Format a legal move in the current position as standard algebraic notation."""
+        moving_piece = self.squares[move.frm]
+        piece = moving_piece.upper()
+        origin = sq_name(move.frm)
+        if piece == "K" and abs(move.to - move.frm) == 2:
+            notation = "O-O" if move.to > move.frm else "O-O-O"
+        else:
+            capture = self.squares[move.to] is not None or (piece == "P" and move.to == self.ep)
+            if piece == "P":
+                notation = origin[0] if capture else ""
+            else:
+                notation = piece
+                alternatives = [
+                    sq_name(other.frm) for other in self.legal_moves()
+                    if other.to == move.to and other.frm != move.frm
+                    and self.squares[other.frm] == moving_piece
+                ]
+                if alternatives:
+                    if all(square[0] != origin[0] for square in alternatives):
+                        notation += origin[0]
+                    elif all(square[1] != origin[1] for square in alternatives):
+                        notation += origin[1]
+                    else:
+                        notation += origin
+            if capture:
+                notation += "x"
+            notation += sq_name(move.to)
+            if move.promo:
+                notation += "=" + move.promo.upper()
+
+        self.push(move, _record=False)
+        try:
+            if self.in_check():
+                notation += "+" if self.legal_moves() else "#"
+        finally:
+            self.pop(_record=False)
+        return notation
+
     def __str__(self):
         rows = []
         for r in range(7, -1, -1):
@@ -346,3 +407,43 @@ def perft(b, depth):
         n += perft(b, depth - 1)
         b.pop(_record=False)
     return n
+
+
+if __name__ == "__main__":
+    start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+    board = Board()
+    assert board.fen() == start
+    board.push(Move.from_uci("e2e4"))
+    assert board.fen() == "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1"
+    board.pop()
+    assert board.fen() == start
+
+    cases = [
+        (start, "e2e4", "e4"),
+        (start, "g1f3", "Nf3"),
+        ("1n2kn2/8/8/8/8/8/8/7K b - - 0 1", "b8d7", "Nbd7"),
+        ("7k/8/8/8/8/4R3/8/K3R3 w - - 0 1", "e1e2", "R1e2"),
+        ("7k/8/8/8/8/1N6/8/1N2KN2 w - - 0 1", "b1d2", "Nb1d2"),
+        ("4r2k/8/8/8/8/8/R3R3/4K3 w - - 0 1", "a2d2", "Rd2"),
+        ("7k/8/8/3p4/4P3/8/8/6K1 w - - 0 1", "e4d5", "exd5"),
+        ("7k/8/8/3pP3/8/8/8/6K1 w - d6 0 42", "e5d6", "exd6"),
+        ("8/4P3/7k/8/8/8/8/6K1 w - - 0 1", "e7e8q", "e8=Q"),
+        ("4r2k/3P4/8/8/8/8/8/6K1 w - - 0 1", "d7e8q", "dxe8=Q+"),
+        ("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 12 33", "e1g1", "O-O"),
+        ("4k3/8/8/8/8/8/8/R3K3 w Q - 0 1", "e1c1", "O-O-O"),
+        ("7k/5Q2/6K1/8/8/8/8/8 w - - 0 1", "f7g7", "Qg7#"),
+        ("6k1/8/8/8/3Pp3/8/8/7K b - d3 0 42", "e4d3", "exd3"),
+    ]
+    for fen, uci, expected in cases:
+        board = Board(fen)
+        move = Move.from_uci(uci)
+        assert move in board.legal_moves(), (fen, uci)
+        actual = board.san(move)
+        assert actual == expected, (fen, uci, expected, actual)
+        assert board.fen() == fen and not board.history and board.positions == [board._key()]
+        board.push(move)
+        restored = Board(board.fen())
+        assert restored._key() == board._key()
+        assert (restored.halfmove, restored.fullmove) == (board.halfmove, board.fullmove)
+        assert restored.legal_moves() == board.legal_moves()
+    print("SAN and FEN self-tests passed.")

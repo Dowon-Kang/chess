@@ -1,5 +1,7 @@
 """Alpha-beta chess move selection for the local engine."""
 
+from time import monotonic
+
 from engine import Board, Move
 
 
@@ -8,6 +10,10 @@ _MATE = 100_000
 _QUIESCENCE_DEPTH = 4
 _CENTER = (-3, -2, -1, 0, 0, -1, -2, -3)
 _PAWN_ADVANCE = (0, 0, 5, 10, 20, 35, 55, 0)
+
+
+class _SearchTimeout(Exception):
+    pass
 
 
 def _square_bonuses(piece, rank, file):
@@ -71,8 +77,11 @@ def _is_draw(board):
     return board.halfmove >= 100 or board.is_threefold() or board.is_insufficient_material()
 
 
-def _search(board, depth, ply, alpha, beta, killers):
+def _search(board, depth, ply, alpha, beta, killers, deadline=None):
     """Search captures at the horizon and allow all legal replies to check."""
+    if deadline is not None and monotonic() >= deadline:
+        raise _SearchTimeout
+
     draw = _is_draw(board)
     at_horizon = depth <= 0
     captures_only = at_horizon and not board.in_check()
@@ -101,7 +110,7 @@ def _search(board, depth, ply, alpha, beta, killers):
                 return 0
             if not search_move:
                 return best  # Captures precede quiet moves in the ordered list.
-            score = -_search(board, depth - 1, ply + 1, -beta, -alpha, killers)
+            score = -_search(board, depth - 1, ply + 1, -beta, -alpha, killers, deadline)
         finally:
             board.pop(_record=search_move)
 
@@ -117,25 +126,50 @@ def _search(board, depth, ply, alpha, beta, killers):
     return best
 
 
-def choose_move(board: Board, depth: int = 3) -> Move | None:
-    """Return a best legal move, or None when the game is over."""
-    moves = board.legal_moves()
-    if not moves or _is_draw(board):
-        return None
-
-    remaining_depth = max(1, depth) - 1
+def _search_root(board, moves, depth, deadline=None):
     killers = {}
-    best_move = None
+    best_move = moves[0]
     best_score = -_MATE
-    for move in _ordered_moves(board, moves):
+    for move in moves:
         board.push(move)
         try:
-            score = -_search(board, remaining_depth, 1, -_MATE, -best_score, killers)
+            score = -_search(board, depth - 1, 1, -_MATE, -best_score, killers, deadline)
         finally:
             board.pop()
 
         if score > best_score:
             best_move, best_score = move, score
+    return best_move
+
+
+def choose_move(board: Board, depth: int = 3, time_limit: float | None = None) -> Move | None:
+    """Return a best legal move, or None when the game is over.
+
+    A time limit in seconds enables iterative deepening. If depth one cannot
+    finish in time, return the first ordered legal move.
+    """
+    deadline = None if time_limit is None else monotonic() + time_limit
+    moves = board.legal_moves()
+    if not moves or _is_draw(board):
+        return None
+
+    moves = _ordered_moves(board, moves)
+    depth = max(1, depth)
+    if deadline is None:
+        return _search_root(board, moves, depth)
+
+    best_move = moves[0]
+    for iteration in range(1, depth + 1):
+        if monotonic() >= deadline:
+            break
+        try:
+            move = _search_root(board, moves, iteration, deadline)
+        except _SearchTimeout:
+            break
+        best_move = move
+        # Search the previous iteration's principal move first at the root.
+        moves.remove(best_move)
+        moves.insert(0, best_move)
     return best_move
 
 
