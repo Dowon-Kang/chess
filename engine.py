@@ -265,6 +265,16 @@ class Board:
             self.positions.pop()
         return m
 
+    def captured_pieces(self) -> list[str]:
+        """Return the captured piece letters in the order they were taken."""
+        captures = []
+        for _, piece, victim, _, _, _, _, ep_square in self.history:
+            if ep_square is not None:
+                victim = "p" if _white(piece) else "P"
+            if victim is not None:
+                captures.append(victim)
+        return captures
+
     # ---------- game end ----------
     def is_checkmate(self):
         return self.in_check() and not self.legal_moves()
@@ -446,4 +456,24 @@ if __name__ == "__main__":
         assert restored._key() == board._key()
         assert (restored.halfmove, restored.fullmove) == (board.halfmove, board.fullmove)
         assert restored.legal_moves() == board.legal_moves()
-    print("SAN and FEN self-tests passed.")
+    board = Board("4r2k/3P4/8/3pP3/8/8/8/6K1 w - d6 0 1")
+    for uci, captures in (("e5d6", ["p"]), ("h8h7", ["p"]), ("d7e8q", ["p", "r"])):
+        move = Move.from_uci(uci)
+        assert move in board.legal_moves()
+        board.push(move)
+        assert board.captured_pieces() == captures
+    board.pop()
+    promotion = Move.from_uci("d7d8q")
+    assert promotion in board.legal_moves()
+    board.push(promotion)
+    assert board.captured_pieces() == ["p"]
+    for _ in range(3):
+        board.pop()
+    assert board.captured_pieces() == []
+
+    board = Board("6k1/8/8/8/3Pp3/8/8/7K b - d3 0 42")
+    move = Move.from_uci("e4d3")
+    assert move in board.legal_moves()
+    board.push(move)
+    assert board.captured_pieces() == ["P"]
+    print("SAN, FEN, and capture self-tests passed.")
