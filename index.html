@@ -70,6 +70,7 @@
     background: #3a3c42; color: var(--text); border: 0; border-radius: 6px; padding: 9px 8px;
     font: inherit; font-size: 14px; cursor: pointer;
   }
+  button { white-space: nowrap; }
   button:hover:not(:disabled) { background: #474a51; }
   button.on { background: var(--accent); color: #fff; }
   button:disabled { opacity: .45; cursor: default; }
@@ -152,7 +153,6 @@
 <script>
 const GLYPH = { K:"♔", Q:"♕", R:"♖", B:"♗", N:"♘", P:"♙", k:"♚", q:"♛", r:"♜", b:"♝", n:"♞", p:"♟" };
 const VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
-const START = { p: 8, n: 2, b: 2, r: 2, q: 1 };
 const FILES = "abcdefgh";
 const sqIdx = (s) => (+s[1] - 1) * 8 + FILES.indexOf(s[0]);
 const isWhite = (p) => p === p.toUpperCase();
@@ -163,19 +163,24 @@ const boardEl = $("board"), overlay = $("overlay"), statusEl = $("status");
 let S = null;               // game state from the engine
 let myColor = "w", pendingColor = "w", flipped = false;
 let depth = 2, timeLimit = 0, selected = null, thinking = false;
-let drag = null;            // {from, ghost, el, moved}
+let drag = null;            // {from, ghost, el, moved, pointerId}
+let busy = 0;               // engine requests in flight; the board is locked while > 0
+let restartPending = false; // new game requested while the AI was thinking
+let promoResolve = null;    // pending promotion dialog
+let gameOverShown = false;  // show the game-over panel once per finished game
 
 // ---- worker RPC ----
 const worker = new Worker("worker.js");
 let nextId = 0; const waiting = {};
 function call(msg) {
+  busy++;
   return new Promise((res, rej) => {
     const id = ++nextId; waiting[id] = { res, rej };
     worker.postMessage({ ...msg, id });
-  });
+  }).finally(() => { busy--; });
 }
 worker.onmessage = ({ data }) => {
-  if (data.type === "ready") { S = data.state; overlay.style.display = "none"; render(); return; }
+  if (data.type === "ready") { S = data.state; overlay.style.display = "none"; render(); loadFenFromUrl(); return; }
   if (data.type === "error") { overlay.innerHTML = "엔진을 불러오지 못했어요.<br><small>" + data.error + "</small>"; return; }
   const w = waiting[data.id]; delete waiting[data.id];
   data.error ? w.rej(new Error(data.error)) : w.res(data);
@@ -219,8 +224,8 @@ function render() {
     }
   }
   renderStatus(); renderMoves(); renderCaptured();
-  $("undoBtn").disabled = thinking || S.sans.length === 0;
-  if (S.over && !thinking) showGameOver();
+  $("undoBtn").disabled = thinking || busy > 0 || S.sans.length === 0;
+  if (S.over && !thinking && !gameOverShown) { gameOverShown = true; showGameOver(); }
 }
 
 function outcomeKo() {
@@ -243,33 +248,27 @@ function renderStatus() {
 
 function renderMoves() {
   const el = $("moves"); el.innerHTML = "";
-  const n = S.sans.length;
+  const seq = (S.blackFirst ? [null] : []).concat(S.sans);   // null = white's move before the start
+  const n = seq.length;
   for (let i = 0; i < n; i += 2) {
-    const cell = (k) => k < n ? `<span${k === n - 1 ? ' class="cur"' : ""}>${S.sans[k]}</span>` : "<span></span>";
-    el.insertAdjacentHTML("beforeend", `<span class="n">${i / 2 + 1}.</span>${cell(i)}${cell(i + 1)}`);
+    const cell = (k) => k >= n ? "<span></span>" : seq[k] === null ? "<span>…</span>"
+      : `<span${k === n - 1 ? ' class="cur"' : ""}>${seq[k]}</span>`;
+    el.insertAdjacentHTML("beforeend", `<span class="n">${S.startMove + i / 2}.</span>${cell(i)}${cell(i + 1)}`);
   }
   el.scrollTop = el.scrollHeight;
 }
 
-// Pieces each side has captured, derived from what is missing on the board.
+// Pieces each side has captured (from the engine's move record, so promotions
+// are not mistaken for captures) and the material balance on the board.
 function renderCaptured() {
-  const count = { w: {}, b: {} };
   let mat = 0;
-  for (const p of S.squares) {
-    if (!p) continue;
-    const c = isWhite(p) ? "w" : "b", t = p.toLowerCase();
-    count[c][t] = (count[c][t] || 0) + 1;
-    mat += (c === "w" ? 1 : -1) * VALUE[t];
-  }
-  const takenBy = (c) => {          // pieces of the opponent that side c has taken
-    const opp = c === "w" ? "b" : "w";
-    let html = "";
-    for (const t of ["q", "r", "b", "n", "p"]) {
-      const missing = Math.max(0, START[t] - (count[opp][t] || 0));
-      html += GLYPH[opp === "w" ? t.toUpperCase() : t].repeat(missing);
-    }
+  for (const p of S.squares) if (p) mat += (isWhite(p) ? 1 : -1) * VALUE[p.toLowerCase()];
+  const order = "qrbnp";
+  const takenBy = (c) => {          // opponent pieces that side c has taken
+    const victims = S.captured.filter((p) => isWhite(p) !== (c === "w"))
+      .sort((a, b) => order.indexOf(a.toLowerCase()) - order.indexOf(b.toLowerCase()));
     const adv = c === "w" ? mat : -mat;
-    return html + (adv > 0 ? `<span class="adv">+${adv}</span>` : "");
+    return victims.map((p) => GLYPH[p]).join("") + (adv > 0 ? `<span class="adv">+${adv}</span>` : "");
   };
   const bottom = viewFlipped() ? "b" : "w";
   $("capBottom").innerHTML = takenBy(bottom);
@@ -293,7 +292,7 @@ function toast(msg) {
 }
 
 // ---- interaction ----
-const canMove = () => S && !thinking && !S.over && S.turn === myColor;
+const canMove = () => S && !thinking && !busy && !promoResolve && !S.over && S.turn === myColor;
 const isMine = (p) => p && isWhite(p) === (myColor === "w");
 const movesBetween = (a, b) => S.legal.filter((m) => sqIdx(m.slice(0, 2)) === a && sqIdx(m.slice(2, 4)) === b);
 
@@ -323,10 +322,20 @@ boardEl.addEventListener("pointerdown", (e) => {
   const wasSelected = selected === i;
   if (!wasSelected) { selected = i; render(); }
   const el = squareEl(i).querySelector(".pc");
-  drag = { from: i, x: e.clientX, y: e.clientY, moved: false, el, ghost: null, wasSelected };
+  drag = { from: i, x: e.clientX, y: e.clientY, moved: false, el, ghost: null, wasSelected, pointerId: e.pointerId };
+});
+function endDrag() {
+  if (!drag) return null;
+  const d = drag; drag = null;
+  if (d.ghost) d.ghost.remove();
+  boardEl.querySelectorAll(".hover").forEach((x) => x.classList.remove("hover"));
+  return d;
+}
+window.addEventListener("pointercancel", (e) => {
+  if (drag && e.pointerId === drag.pointerId) { endDrag(); render(); }
 });
 window.addEventListener("pointermove", (e) => {
-  if (!drag) return;
+  if (!drag || e.pointerId !== drag.pointerId) return;
   if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return;
   if (!drag.moved) {
     drag.moved = true;
@@ -342,35 +351,43 @@ window.addEventListener("pointermove", (e) => {
   if (over && movesBetween(drag.from, +over.dataset.i).length) over.classList.add("hover");
 });
 window.addEventListener("pointerup", async (e) => {
-  if (!drag) return;
-  const d = drag; drag = null;
+  if (!drag || e.pointerId !== drag.pointerId) return;
+  const d = endDrag();
   if (!d.moved) {                       // a plain click on own piece: toggle selection
     if (d.wasSelected) { selected = null; render(); }
     return;
   }
-  d.ghost.remove();
   const over = document.elementFromPoint(e.clientX, e.clientY)?.closest(".sq");
   if (!(over && await tryMove(d.from, +over.dataset.i))) render();
 });
 
 function askPromotion(cands) {
   return new Promise((resolve) => {
+    promoResolve = (uci) => { promoResolve = null; overlay.style.display = "none"; resolve(uci); };
     const pieces = myColor === "w" ? { q: "♕", r: "♖", b: "♗", n: "♘" } : { q: "♛", r: "♜", b: "♝", n: "♞" };
     overlay.innerHTML = "<div>프로모션할 기물을 고르세요</div>";
     const box = document.createElement("div"); box.className = "promo";
     for (const [k, g] of Object.entries(pieces)) {
       const b = document.createElement("button"); b.textContent = g; b.dataset.p = k;
-      b.onclick = () => { overlay.style.display = "none"; resolve(cands.find((m) => m.endsWith(k))); };
+      b.onclick = () => promoResolve(cands.find((m) => m.endsWith(k)));
       box.appendChild(b);
     }
     const cancel = document.createElement("button"); cancel.textContent = "취소";
-    cancel.onclick = () => { overlay.style.display = "none"; resolve(null); };
+    cancel.onclick = () => promoResolve(null);
     overlay.append(box, cancel); overlay.style.display = "flex";
   });
+}
+const cancelPromotion = () => promoResolve && promoResolve(null);
+
+// Run a queued "new game" once the engine is idle; returns true if it did.
+function flushRestart() {
+  if (!restartPending) return false;
+  restartPending = false; newGame(); return true;
 }
 
 async function playMove(uci) {
   S = (await call({ cmd: "play", uci })).state; render();
+  if (flushRestart()) return;
   await maybeAI();
 }
 
@@ -382,21 +399,36 @@ async function maybeAI() {
     S = (await call({ cmd: "ai", depth, time: timeLimit })).state;
   } finally { thinking = false; }
   render();
+  flushRestart();
 }
 
 async function newGame() {
-  if (thinking) return;
-  myColor = pendingColor; selected = null; overlay.style.display = "none";
+  cancelPromotion();
+  if (thinking || busy) { restartPending = true; statusEl.textContent = "AI 수가 끝나면 새 게임을 시작해요…"; return; }
+  myColor = pendingColor; selected = null; gameOverShown = false; overlay.style.display = "none";
   S = (await call({ cmd: "new" })).state; render();
   await maybeAI();
 }
 
+// ?fen=<FEN> starts from that position, with you playing the side to move.
+async function loadFenFromUrl() {
+  const fen = new URLSearchParams(location.search).get("fen");
+  if (!fen) return;
+  try {
+    S = (await call({ cmd: "new", fen })).state;
+  } catch (e) { toast("FEN을 읽을 수 없어요"); return; }
+  myColor = pendingColor = S.turn;
+  document.querySelectorAll("#colorSeg button").forEach((b) => b.classList.toggle("on", b.dataset.c === myColor));
+  selected = null; gameOverShown = false; render();
+}
+
 async function undo() {
-  if (thinking || !S.sans.length) return;
+  cancelPromotion();
+  if (thinking || busy || !S.sans.length) return;
   // Go back to my turn: two plies normally, one if the game ended on my own move.
   const k = Math.min(S.turn === myColor ? 2 : 1, S.sans.length);
   S = (await call({ cmd: "undo", n: k })).state;
-  selected = null; overlay.style.display = "none"; render();
+  selected = null; gameOverShown = false; overlay.style.display = "none"; render();
   await maybeAI();  // e.g. undoing back to the start while playing Black
 }
 

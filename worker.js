@@ -8,6 +8,19 @@ from ai import choose_move
 
 board = Board()
 sans = []          # SAN of every move played, parallel to board.history
+start_fen = None   # set when the game started from a custom position
+start = (1, False) # (fullmove number, black moves first) of the starting position
+
+def captured():
+    # Each history entry is (move, piece, captured, ..., ep_capture_square).
+    out = []
+    for entry in board.history:
+        piece, victim, ep_sq = entry[1], entry[2], entry[7]
+        if victim:
+            out.append(victim)
+        elif ep_sq is not None:
+            out.append("p" if piece.isupper() else "P")
+    return out
 
 def state():
     legal = [str(m) for m in board.legal_moves()]
@@ -23,15 +36,27 @@ def state():
         "last": str(last) if last else None,
         "sans": sans,
         "fen": board.fen(),
+        "captured": captured(),
+        "startMove": start[0],
+        "blackFirst": start[1],
     })
 
 def _push(m):
     sans.append(board.san(m))
     board.push(m)
 
-def new_game():
-    global board, sans
-    board = Board(); sans = []
+def new_game(fen=None):
+    global board, sans, start_fen, start
+    if fen:
+        test = Board(fen)              # raises on a malformed FEN, keeping the current game
+        if test.squares.count("K") != 1 or test.squares.count("k") != 1:
+            raise ValueError("FEN must have exactly one king per side")
+        board = test
+    else:
+        board = Board()
+    start_fen = board.fen() if fen else None
+    start = (board.fullmove, board.turn == "b")
+    sans = []
     return state()
 
 def play(uci):
@@ -53,11 +78,17 @@ def undo(n):
 
 def pgn(white, black):
     moves = []
-    for i, s in enumerate(sans):
-        moves.append((f"{i // 2 + 1}. " if i % 2 == 0 else "") + s)
+    num, black_first = start
+    seq = (["..."] if black_first else []) + sans
+    for i in range(0, len(seq), 2):
+        n = num + i // 2
+        w = seq[i]; b = seq[i + 1] if i + 1 < len(seq) else ""
+        moves.append(f"{n}... {b}" if w == "..." else f"{n}. {w}" + (f" {b}" if b else ""))
     result = board.result()
     headers = [("Event", "Casual Game"), ("Site", "https://dowon-kang.github.io/chess/"),
                ("White", white), ("Black", black), ("Result", result)]
+    if start_fen:
+        headers += [("SetUp", "1"), ("FEN", start_fen)]
     head = "\\n".join(f'[{k} "{v}"]' for k, v in headers)
     return head + "\\n\\n" + " ".join(moves + [result])
 `;
@@ -82,7 +113,7 @@ onmessage = async ({ data }) => {
     const call = (expr) => JSON.parse(py.runPython(expr));
     const q = JSON.stringify;
     let out;
-    if (data.cmd === "new") out = { state: call("new_game()") };
+    if (data.cmd === "new") out = { state: call(`new_game(${data.fen ? q(data.fen) : "None"})`) };
     else if (data.cmd === "play") out = { state: call(`play(${q(data.uci)})`) };
     else if (data.cmd === "ai") out = { state: call(`ai(${data.depth | 0}, ${+data.time || 0})`) };
     else if (data.cmd === "undo") out = { state: call(`undo(${data.n | 0})`) };
