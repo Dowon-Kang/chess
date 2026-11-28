@@ -416,7 +416,8 @@ async function loadFenFromUrl() {
   if (!fen) return;
   try {
     S = (await call({ cmd: "new", fen })).state;
-  } catch (e) { toast("FEN을 읽을 수 없어요"); return; }
+  } catch (e) { toast("FEN을 읽을 수 없어요"); flushRestart(); return; }
+  if (flushRestart()) return;
   myColor = pendingColor = S.turn;
   document.querySelectorAll("#colorSeg button").forEach((b) => b.classList.toggle("on", b.dataset.c === myColor));
   selected = null; gameOverShown = false; render();
@@ -429,6 +430,7 @@ async function undo() {
   const k = Math.min(S.turn === myColor ? 2 : 1, S.sans.length);
   S = (await call({ cmd: "undo", n: k })).state;
   selected = null; gameOverShown = false; overlay.style.display = "none"; render();
+  if (flushRestart()) return;
   await maybeAI();  // e.g. undoing back to the start while playing Black
 }
 
