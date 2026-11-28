@@ -1,5 +1,7 @@
 """Alpha-beta chess move selection for the local engine."""
 
+from functools import lru_cache
+from random import Random
 from time import monotonic
 
 from engine import Board, Move
@@ -7,9 +9,25 @@ from engine import Board, Move
 
 _MATERIAL = {"p": 100, "n": 320, "b": 330, "r": 500, "q": 900, "k": 0}
 _MATE = 100_000
+_MATE_THRESHOLD = _MATE - 1_000
 _QUIESCENCE_DEPTH = 4
+_TT_CAPACITY = 32_768
+_EXACT, _LOWER, _UPPER = range(3)
 _CENTER = (-3, -2, -1, 0, 0, -1, -2, -3)
 _PAWN_ADVANCE = (0, 0, 5, 10, 20, 35, 55, 0)
+_PASSED_BONUS = (0, 5, 10, 20, 35, 60, 95, 0)
+_PHASE = {"p": 0, "n": 1, "b": 1, "r": 2, "q": 4, "k": 0}
+_MAX_PHASE = 24
+_FILES = tuple(0x0101010101010101 << file for file in range(8))
+_ADJACENT_FILES = tuple(
+    sum(_FILES[neighbor] for neighbor in (file - 1, file + 1) if 0 <= neighbor < 8)
+    for file in range(8)
+)
+_FORWARD_RANKS = (
+    tuple((1 << (8 * rank)) - 1 for rank in range(8)),
+    tuple(((1 << 64) - 1) ^ ((1 << (8 * (rank + 1))) - 1) for rank in range(8)),
+)
+_KING_ENDGAME = tuple(14 * (_CENTER[square // 8] + _CENTER[square % 8]) for square in range(64))
 
 
 class _SearchTimeout(Exception):
@@ -24,7 +42,7 @@ def _square_bonuses(piece, rank, file):
         "b": 5 * center,
         "r": 15 * (rank == 6) + 2 * _CENTER[file],
         "q": 3 * center,
-        "k": -5 * rank - 4 * _CENTER[file],
+        "k": -12 * rank + (20 if file in (1, 2, 6) else 0),
     }[piece]
 
 
@@ -34,19 +52,82 @@ _PIECE_SQUARE = {
                  for rank in range(8) for file in range(8))
     for piece in _MATERIAL
 }
+_EVAL_PIECES = {
+    piece: (
+        tuple(sign * (_MATERIAL[kind] + _PIECE_SQUARE[kind][square ^ mirror])
+              for square in range(64)),
+        _PHASE[kind],
+    )
+    for kind in _MATERIAL if kind != "k"
+    for piece, sign, mirror in ((kind.upper(), 1, 0), (kind, -1, 56))
+}
+
+
+@lru_cache(maxsize=8_192)
+def _pawn_structure(pawns, enemies, white):
+    score = 0
+    remaining = pawns
+    while remaining:
+        bit = remaining & -remaining
+        remaining ^= bit
+        rank, file = divmod(bit.bit_length() - 1, 8)
+        forward = _FORWARD_RANKS[white][rank]
+        same_file = _FILES[file]
+        adjacent = _ADJACENT_FILES[file]
+        if pawns & same_file & forward:
+            score -= 13  # Penalize each pawn behind the foremost pawn on its file.
+        elif not enemies & (same_file | adjacent) & forward:
+            score += _PASSED_BONUS[rank if white else 7 - rank]
+        if not pawns & adjacent:
+            score -= 13
+    return score
+
+
+def _king_score(square, pawns, white, phase):
+    relative_square = square if white else square ^ 56
+    file = square % 8
+    nearby_files = _FILES[file] | _ADJACENT_FILES[file]
+    front_rank = square // 8 + (1 if white else -1)
+    front = 0xff << (8 * front_rank) if 0 <= front_rank < 8 else 0
+    shelter = (pawns & nearby_files & front).bit_count()
+    open_files = sum(not pawns & _FILES[f] for f in range(max(0, file - 1), min(8, file + 2)))
+    opening = _PIECE_SQUARE["k"][relative_square] + 12 * shelter - 14 * open_files
+    ending = _KING_ENDGAME[square]
+    return (phase * opening + (_MAX_PHASE - phase) * ending) // _MAX_PHASE
 
 
 def _evaluate(board):
     """Return the score in centipawns from the side to move's perspective."""
     score = 0
+    phase = 0
+    white_pawns = black_pawns = 0
+    white_bishops = black_bishops = 0
     for square, piece in enumerate(board.squares):
         if piece is None:
             continue
-        kind = piece.lower()
-        white = piece.isupper()
-        relative_square = square if white else square ^ 56
-        value = _MATERIAL[kind] + _PIECE_SQUARE[kind][relative_square]
-        score += value if white else -value
+        if piece == "K":
+            white_king = square
+            continue
+        if piece == "k":
+            black_king = square
+            continue
+        values, weight = _EVAL_PIECES[piece]
+        score += values[square]
+        phase += weight
+        if piece == "P":
+            white_pawns |= 1 << square
+        elif piece == "p":
+            black_pawns |= 1 << square
+        elif piece == "B":
+            white_bishops |= 1 << ((square // 8 + square % 8) % 2)
+        elif piece == "b":
+            black_bishops |= 1 << ((square // 8 + square % 8) % 2)
+    score += _pawn_structure(white_pawns, black_pawns, True)
+    score -= _pawn_structure(black_pawns, white_pawns, False)
+    score += 30 * ((white_bishops == 3) - (black_bishops == 3))
+    phase = min(phase, _MAX_PHASE)
+    score += _king_score(white_king, white_pawns, True, phase)
+    score -= _king_score(black_king, black_pawns, False, phase)
     return score if board.turn == "w" else -score
 
 
@@ -57,8 +138,42 @@ def _victim(board, move):
     return victim
 
 
-def _ordered_moves(board, moves, killer=None):
+def _zobrist_keys():
+    rng = Random(0xC4E55)
+    pieces = {piece: tuple(rng.getrandbits(64) for _ in range(64)) for piece in "PNBRQKpnbrqk"}
+    castling = {right: rng.getrandbits(64) for right in "KQkq"}
+    ep = tuple(rng.getrandbits(64) for _ in range(64))
+    return pieces, castling, ep, rng.getrandbits(64)
+
+
+_Z_PIECES, _Z_CASTLING, _Z_EP, _Z_BLACK = _zobrist_keys()
+
+
+def _zobrist(position):
+    squares, turn, castling, ep = position
+    key = _Z_BLACK if turn == "b" else 0
+    for square, piece in enumerate(squares):
+        if piece is not None:
+            key ^= _Z_PIECES[piece][square]
+    for right in castling:
+        key ^= _Z_CASTLING[right]
+    if ep is not None:
+        key ^= _Z_EP[ep]
+    return key
+
+
+def _shift_mate_score(score, plies):
+    if score >= _MATE_THRESHOLD:
+        return score + plies
+    if score <= -_MATE_THRESHOLD:
+        return score - plies
+    return score
+
+
+def _ordered_moves(board, moves, killer=None, preferred=None):
     def priority(move):
+        if preferred is not None and move == preferred:
+            return (4,)
         victim = _victim(board, move)
         if victim is None and move.promo is None:
             return (1,) if killer is not None and move == killer else (0,)
@@ -77,15 +192,35 @@ def _is_draw(board):
     return board.halfmove >= 100 or board.is_threefold() or board.is_insufficient_material()
 
 
-def _search(board, depth, ply, alpha, beta, killers, deadline=None):
+def _search(board, depth, ply, alpha, beta, killers, deadline=None, table=None, history_key=0):
     """Search captures at the horizon and allow all legal replies to check."""
     if deadline is not None and monotonic() >= deadline:
         raise _SearchTimeout
 
+    key = entry = preferred = None
+    if table is not None and depth >= 0:
+        if board.halfmove == 0:
+            history_key = 0
+        # Repetition depends on the counts of earlier reversible positions.
+        # Summing their hashes retains multiplicity independently of move order.
+        position_key = _zobrist(board.positions[-1])
+        key = (position_key, board.halfmove, history_key)
+        history_key += position_key
+        entry = table.get(key)
+        if entry is not None:
+            stored_depth, stored_score, bound, preferred = entry
+            if stored_depth == depth:
+                score = _shift_mate_score(stored_score, -ply)
+                if (bound == _EXACT or (bound == _LOWER and score >= beta)
+                        or (bound == _UPPER and score <= alpha)):
+                    return score
+
+    original_alpha = alpha
     draw = _is_draw(board)
     at_horizon = depth <= 0
     captures_only = at_horizon and not board.in_check()
     best = -_MATE
+    best_move = None
     if captures_only and not draw:
         best = _evaluate(board)
         alpha = max(alpha, best)
@@ -94,7 +229,10 @@ def _search(board, depth, ply, alpha, beta, killers, deadline=None):
     probe_only = draw or (captures_only and (alpha >= beta or depth <= -_QUIESCENCE_DEPTH))
     moves = board.pseudo_moves()
     if not probe_only:
-        moves = _ordered_moves(board, moves, killers.get(ply) if depth > 0 else None)
+        if depth > 0:
+            moves = _ordered_moves(board, moves, killers.get(ply), preferred)
+        else:
+            moves = _ordered_moves(board, moves)
 
     white = board.turn == "w"
     has_legal_move = False
@@ -109,12 +247,13 @@ def _search(board, depth, ply, alpha, beta, killers, deadline=None):
             if draw:
                 return 0
             if not search_move:
-                return best  # Captures precede quiet moves in the ordered list.
-            score = -_search(board, depth - 1, ply + 1, -beta, -alpha, killers, deadline)
+                break  # Captures precede quiet moves at the horizon.
+            score = -_search(board, depth - 1, ply + 1, -beta, -alpha, killers, deadline, table, history_key)
         finally:
             board.pop(_record=search_move)
 
-        best = max(best, score)
+        if score > best:
+            best, best_move = score, move
         alpha = max(alpha, score)
         if alpha >= beta:
             if depth > 0 and not capture and move.promo is None:
@@ -122,18 +261,26 @@ def _search(board, depth, ply, alpha, beta, killers, deadline=None):
             break
     if not has_legal_move:
         # Prefer delivering mate sooner and delaying an unavoidable loss.
-        return ply - _MATE if board.in_check() else 0
+        best = ply - _MATE if board.in_check() else 0
+    if key is not None:
+        bound = _LOWER if best >= beta else _UPPER if best <= original_alpha else _EXACT
+        if entry is None:
+            can_store = len(table) < _TT_CAPACITY
+        else:
+            can_store = depth > entry[0] or (depth == entry[0] and (bound == _EXACT or entry[2] != _EXACT))
+        if can_store:
+            table[key] = (depth, _shift_mate_score(best, ply), bound, best_move)
     return best
 
 
-def _search_root(board, moves, depth, deadline=None):
+def _search_root(board, moves, depth, table, history_key, deadline=None):
     killers = {}
     best_move = moves[0]
     best_score = -_MATE
     for move in moves:
         board.push(move)
         try:
-            score = -_search(board, depth - 1, 1, -_MATE, -best_score, killers, deadline)
+            score = -_search(board, depth - 1, 1, -_MATE, -best_score, killers, deadline, table, history_key)
         finally:
             board.pop()
 
@@ -155,15 +302,17 @@ def choose_move(board: Board, depth: int = 3, time_limit: float | None = None) -
 
     moves = _ordered_moves(board, moves)
     depth = max(1, depth)
+    table = {}
+    history_key = sum(_zobrist(position) for position in board.positions[-board.halfmove - 1:])
     if deadline is None:
-        return _search_root(board, moves, depth)
+        return _search_root(board, moves, depth, table, history_key)
 
     best_move = moves[0]
     for iteration in range(1, depth + 1):
         if monotonic() >= deadline:
             break
         try:
-            move = _search_root(board, moves, iteration, deadline)
+            move = _search_root(board, moves, iteration, table, history_key, deadline)
         except _SearchTimeout:
             break
         best_move = move
@@ -188,9 +337,9 @@ if __name__ == "__main__":
     mate.push(choose_move(mate))
     assert mate.is_checkmate()
     assert choose_move(mate) is None
-    assert _search(mate, 0, 1, -_MATE, _MATE, {}) < _search(
-        mate, 0, 3, -_MATE, _MATE, {}
-    )
+    table = {}
+    assert _search(mate, 0, 1, -_MATE, _MATE, {}, table=table) == 1 - _MATE
+    assert _search(mate, 0, 3, -_MATE, _MATE, {}, table=table) == 3 - _MATE
 
     draw = Board("7k/8/6K1/8/8/8/8/8 b - - 0 1")
     assert choose_move(draw) is None
