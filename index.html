@@ -8,6 +8,7 @@
   :root {
     --light: #eeeed2; --dark: #769656; --sel: #f6f669; --last: rgba(255, 255, 0, .35);
     --bg: #1e1f22; --panel: #2b2d31; --text: #e8e8e8; --muted: #9a9ca3; --accent: #81b64c;
+    --size: min(88vw, 560px);
   }
   * { box-sizing: border-box; }
   body {
@@ -16,34 +17,47 @@
     display: flex; align-items: center; justify-content: center; padding: 16px;
   }
   .app { display: flex; gap: 20px; flex-wrap: wrap; justify-content: center; align-items: flex-start; }
+  .left { display: flex; flex-direction: column; gap: 6px; }
+  .captured {
+    height: 26px; width: var(--size); display: flex; align-items: center; gap: 1px;
+    font-size: 20px; line-height: 1; color: var(--muted);
+  }
+  .captured .adv { font-size: 13px; margin-left: 6px; color: var(--text); font-weight: 600; }
   .board-wrap { position: relative; }
   .board {
     display: grid; grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(8, 1fr);
-    width: min(88vw, 560px); aspect-ratio: 1; border-radius: 4px; overflow: hidden;
-    box-shadow: 0 8px 30px rgba(0,0,0,.4); user-select: none;
+    width: var(--size); aspect-ratio: 1; border-radius: 4px; overflow: hidden;
+    box-shadow: 0 8px 30px rgba(0,0,0,.4); user-select: none; touch-action: none;
   }
   .sq {
     position: relative; display: flex; align-items: center; justify-content: center;
-    font-size: min(9.5vw, 56px); line-height: 1; cursor: pointer; min-width: 0; min-height: 0; overflow: hidden;
+    font-size: min(9.5vw, 56px); line-height: 1; cursor: pointer;
+    min-width: 0; min-height: 0; overflow: hidden;
   }
   .sq.l { background: var(--light); } .sq.d { background: var(--dark); }
   .sq.last::before { content: ""; position: absolute; inset: 0; background: var(--last); }
   .sq.sel::before { content: ""; position: absolute; inset: 0; background: var(--sel); opacity: .8; }
+  .sq.hover { box-shadow: inset 0 0 0 4px rgba(255,255,255,.75); }
   .sq.check::before { content: ""; position: absolute; inset: 0;
     background: radial-gradient(circle, rgba(255,0,0,.9) 0%, rgba(255,0,0,.4) 50%, transparent 75%); }
   .sq.target::after {
     content: ""; position: absolute; width: 30%; height: 30%; border-radius: 50%; background: rgba(0,0,0,.2);
   }
   .sq.target.cap::after { width: 86%; height: 86%; background: transparent; border: 5px solid rgba(0,0,0,.2); }
-  .pc { position: relative; z-index: 1; }
-  .pc.w { color: #fff; text-shadow: 0 0 2px #000, 0 0 2px #000, 0 1px 3px #000; }
-  .pc.b { color: #111; text-shadow: 0 0 1px #fff; }
+  .pc { position: relative; z-index: 1; cursor: grab; }
+  .pc.dragging { opacity: .25; }
+  .pc.w, .ghost.w { color: #fff; text-shadow: 0 0 2px #000, 0 0 2px #000, 0 1px 3px #000; }
+  .pc.b, .ghost.b { color: #111; text-shadow: 0 0 1px #fff; }
+  .ghost {
+    position: fixed; z-index: 50; pointer-events: none; font-size: min(11vw, 64px); line-height: 1;
+    transform: translate(-50%, -50%);
+  }
   .coord { position: absolute; font-size: 11px; font-weight: 700; z-index: 1; }
   .coord.r { top: 2px; left: 3px; } .coord.f { bottom: 1px; right: 3px; }
   .sq.l .coord { color: var(--dark); } .sq.d .coord { color: var(--light); }
 
   .panel {
-    width: min(88vw, 300px); background: var(--panel); border-radius: 8px; padding: 18px;
+    width: min(88vw, 320px); background: var(--panel); border-radius: 8px; padding: 18px;
     display: flex; flex-direction: column; gap: 14px;
   }
   h1 { margin: 0; font-size: 22px; }
@@ -53,7 +67,7 @@
   .seg { display: flex; gap: 6px; }
   .seg button { flex: 1; }
   button {
-    background: #3a3c42; color: var(--text); border: 0; border-radius: 6px; padding: 9px 10px;
+    background: #3a3c42; color: var(--text); border: 0; border-radius: 6px; padding: 9px 8px;
     font: inherit; font-size: 14px; cursor: pointer;
   }
   button:hover:not(:disabled) { background: #474a51; }
@@ -62,16 +76,18 @@
   .primary { background: var(--accent); color: #fff; font-weight: 600; }
   .primary:hover:not(:disabled) { background: #93c95c; }
   .moves {
-    background: #232428; border-radius: 6px; padding: 8px 10px; height: 180px; overflow-y: auto;
-    font-family: ui-monospace, Consolas, monospace; font-size: 13px;
+    background: #232428; border-radius: 6px; padding: 8px 10px; height: 170px; overflow-y: auto;
+    font-family: ui-monospace, Consolas, monospace; font-size: 14px;
     display: grid; grid-template-columns: 2.5em 1fr 1fr; row-gap: 2px; align-content: start;
   }
   .moves .n { color: var(--muted); }
+  .moves .cur { background: #3a3c42; border-radius: 3px; padding: 0 3px; margin-left: -3px; }
   .overlay {
     position: absolute; inset: 0; display: flex; flex-direction: column; gap: 12px;
     align-items: center; justify-content: center; background: rgba(20,20,22,.85);
     border-radius: 4px; z-index: 5; font-size: 16px; text-align: center; padding: 20px;
   }
+  .overlay .big { font-size: 26px; font-weight: 700; }
   .spinner { width: 34px; height: 34px; border: 4px solid #555; border-top-color: var(--accent);
     border-radius: 50%; animation: spin 1s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
@@ -79,13 +95,23 @@
   .promo button { font-size: 40px; padding: 4px 12px; background: var(--light); color: #111; }
   .hint { font-size: 12px; color: var(--muted); line-height: 1.5; }
   .hint a { color: var(--accent); }
+  .toast {
+    position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #111;
+    color: #fff; padding: 8px 16px; border-radius: 6px; font-size: 14px; opacity: 0;
+    transition: opacity .2s; pointer-events: none; z-index: 60;
+  }
+  .toast.show { opacity: 1; }
 </style>
 </head>
 <body>
 <div class="app">
-  <div class="board-wrap">
-    <div class="board" id="board"></div>
-    <div class="overlay" id="overlay"><div class="spinner"></div><div>엔진 불러오는 중…<br><small>(첫 실행은 10초 정도 걸릴 수 있어요)</small></div></div>
+  <div class="left">
+    <div class="captured" id="capTop"></div>
+    <div class="board-wrap">
+      <div class="board" id="board"></div>
+      <div class="overlay" id="overlay"><div class="spinner"></div><div>엔진 불러오는 중…<br><small>(첫 실행은 10초 정도 걸릴 수 있어요)</small></div></div>
+    </div>
+    <div class="captured" id="capBottom"></div>
   </div>
   <div class="panel">
     <h1>♟ Chess</h1>
@@ -97,39 +123,47 @@
       </div>
     </div>
     <div>
-      <label>AI 난이도 (탐색 깊이)</label>
+      <label>AI 난이도</label>
       <div class="seg" id="depthSeg">
-        <button data-d="1">쉬움</button><button data-d="2" class="on">보통</button><button data-d="3">어려움</button>
+        <button data-d="1">쉬움</button><button data-d="2" class="on">보통</button><button data-d="3">어려움</button><button data-d="5" data-t="3">최강</button>
       </div>
     </div>
     <div class="seg">
       <button class="primary" id="newBtn">새 게임</button>
       <button id="undoBtn">무르기</button>
+      <button id="flipBtn" title="보드 뒤집기">⇅</button>
     </div>
     <div>
       <label>기보</label>
       <div class="moves" id="moves"></div>
     </div>
+    <div class="seg">
+      <button id="pgnBtn">PGN 복사</button>
+      <button id="fenBtn">FEN 복사</button>
+    </div>
     <div class="hint">
-      기물을 클릭한 뒤 이동할 칸을 클릭하세요.<br>
+      기물을 클릭하거나 끌어서 옮기세요.<br>
       엔진: <a href="https://github.com/Dowon-Kang/chess">Dowon-Kang/chess</a> (Python, Pyodide로 실행)
     </div>
   </div>
 </div>
+<div class="toast" id="toast"></div>
 
 <script>
 const GLYPH = { K:"♔", Q:"♕", R:"♖", B:"♗", N:"♘", P:"♙", k:"♚", q:"♛", r:"♜", b:"♝", n:"♞", p:"♟" };
+const VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+const START = { p: 8, n: 2, b: 2, r: 2, q: 1 };
 const FILES = "abcdefgh";
-const sqName = (i) => FILES[i % 8] + (Math.floor(i / 8) + 1);
 const sqIdx = (s) => (+s[1] - 1) * 8 + FILES.indexOf(s[0]);
+const isWhite = (p) => p === p.toUpperCase();
 
 const $ = (id) => document.getElementById(id);
 const boardEl = $("board"), overlay = $("overlay"), statusEl = $("status");
 
 let S = null;               // game state from the engine
-let myColor = "w", depth = 2, selected = null, thinking = false;
-let moveList = [];           // UCI moves played this game
-let pendingColor = "w";
+let myColor = "w", pendingColor = "w", flipped = false;
+let depth = 2, timeLimit = 0, selected = null, thinking = false;
+let drag = null;            // {from, ghost, el, moved}
 
 // ---- worker RPC ----
 const worker = new Worker("worker.js");
@@ -148,9 +182,16 @@ worker.onmessage = ({ data }) => {
 };
 
 // ---- rendering ----
+const viewFlipped = () => (myColor === "b") !== flipped;
+function squareEl(i) {
+  const rank = Math.floor(i / 8), file = i % 8, f = viewFlipped();
+  const row = f ? rank : 7 - rank, col = f ? 7 - file : file;
+  return boardEl.children[row * 8 + col];
+}
+
 function render() {
   boardEl.innerHTML = "";
-  const flip = myColor === "b";
+  const f = viewFlipped();
   const targets = selected === null ? [] :
     S.legal.filter((m) => sqIdx(m.slice(0, 2)) === selected).map((m) => sqIdx(m.slice(2, 4)));
   const lastSqs = S.last ? [sqIdx(S.last.slice(0, 2)), sqIdx(S.last.slice(2, 4))] : [];
@@ -158,72 +199,159 @@ function render() {
 
   for (let row = 0; row < 8; row++) {
     for (let col = 0; col < 8; col++) {
-      const rank = flip ? row : 7 - row, file = flip ? 7 - col : col;
+      const rank = f ? row : 7 - row, file = f ? 7 - col : col;
       const i = rank * 8 + file, p = S.squares[i];
       const d = document.createElement("div");
       d.className = "sq " + ((rank + file) % 2 ? "l" : "d");
+      d.dataset.i = i;
       if (lastSqs.includes(i)) d.classList.add("last");
       if (i === selected) d.classList.add("sel");
       if (i === kingInCheck) d.classList.add("check");
       if (targets.includes(i)) d.classList.add("target", ...(p ? ["cap"] : []));
       if (p) {
         const s = document.createElement("span");
-        s.className = "pc " + (p === p.toUpperCase() ? "w" : "b");
+        s.className = "pc " + (isWhite(p) ? "w" : "b");
         s.textContent = GLYPH[p]; d.appendChild(s);
       }
       if (col === 0) d.insertAdjacentHTML("beforeend", `<span class="coord r">${rank + 1}</span>`);
       if (row === 7) d.insertAdjacentHTML("beforeend", `<span class="coord f">${FILES[file]}</span>`);
-      d.onclick = () => clickSquare(i);
       boardEl.appendChild(d);
     }
   }
-  renderStatus(); renderMoves();
-  $("undoBtn").disabled = thinking || moveList.length === 0;
+  renderStatus(); renderMoves(); renderCaptured();
+  $("undoBtn").disabled = thinking || S.sans.length === 0;
+  if (S.over && !thinking) showGameOver();
+}
+
+function outcomeKo() {
+  const won = (c) => c === myColor ? "체크메이트! 당신이 이겼어요 🎉" : "체크메이트… AI가 이겼어요";
+  return {
+    "White wins by checkmate": won("w"), "Black wins by checkmate": won("b"),
+    "Draw by stalemate": "무승부 (스테일메이트)",
+    "Draw by insufficient material": "무승부 (기물 부족)",
+    "Draw by threefold repetition": "무승부 (3회 동형 반복)",
+    "Draw by 50-move rule": "무승부 (50수 규칙)",
+  }[S.outcome] || S.outcome;
 }
 
 function renderStatus() {
   statusEl.classList.toggle("over", S.over);
-  if (S.over) {
-    const map = {
-      "White wins by checkmate": myColor === "w" ? "체크메이트! 당신이 이겼어요 🎉" : "체크메이트… AI가 이겼어요",
-      "Black wins by checkmate": myColor === "b" ? "체크메이트! 당신이 이겼어요 🎉" : "체크메이트… AI가 이겼어요",
-      "Draw by stalemate": "무승부 (스테일메이트)",
-      "Draw by insufficient material": "무승부 (기물 부족)",
-      "Draw by threefold repetition": "무승부 (3회 동형 반복)",
-      "Draw by 50-move rule": "무승부 (50수 규칙)",
-    };
-    statusEl.textContent = map[S.outcome] || S.outcome;
-  } else if (thinking) statusEl.textContent = "AI가 생각 중…";
+  if (S.over) statusEl.textContent = outcomeKo();
+  else if (thinking) statusEl.textContent = "AI가 생각 중…";
   else statusEl.textContent = (S.turn === myColor ? "당신 차례" : "AI 차례") + (S.check ? " — 체크!" : "");
 }
 
 function renderMoves() {
   const el = $("moves"); el.innerHTML = "";
-  for (let i = 0; i < moveList.length; i += 2) {
-    el.insertAdjacentHTML("beforeend",
-      `<span class="n">${i / 2 + 1}.</span><span>${moveList[i]}</span><span>${moveList[i + 1] || ""}</span>`);
+  const n = S.sans.length;
+  for (let i = 0; i < n; i += 2) {
+    const cell = (k) => k < n ? `<span${k === n - 1 ? ' class="cur"' : ""}>${S.sans[k]}</span>` : "<span></span>";
+    el.insertAdjacentHTML("beforeend", `<span class="n">${i / 2 + 1}.</span>${cell(i)}${cell(i + 1)}`);
   }
   el.scrollTop = el.scrollHeight;
 }
 
-// ---- interaction ----
-async function clickSquare(i) {
-  if (!S || thinking || S.over || S.turn !== myColor) return;
-  const p = S.squares[i];
-  const mine = p && (p === p.toUpperCase()) === (myColor === "w");
-  if (selected !== null) {
-    const cands = S.legal.filter((m) => sqIdx(m.slice(0, 2)) === selected && sqIdx(m.slice(2, 4)) === i);
-    if (cands.length) {
-      let uci = cands[0];
-      if (cands.length > 1) uci = await askPromotion(cands);
-      selected = null;
-      if (uci) await playMove(uci); else render();
-      return;
-    }
+// Pieces each side has captured, derived from what is missing on the board.
+function renderCaptured() {
+  const count = { w: {}, b: {} };
+  let mat = 0;
+  for (const p of S.squares) {
+    if (!p) continue;
+    const c = isWhite(p) ? "w" : "b", t = p.toLowerCase();
+    count[c][t] = (count[c][t] || 0) + 1;
+    mat += (c === "w" ? 1 : -1) * VALUE[t];
   }
-  selected = mine && i !== selected ? i : null;
+  const takenBy = (c) => {          // pieces of the opponent that side c has taken
+    const opp = c === "w" ? "b" : "w";
+    let html = "";
+    for (const t of ["q", "r", "b", "n", "p"]) {
+      const missing = Math.max(0, START[t] - (count[opp][t] || 0));
+      html += GLYPH[opp === "w" ? t.toUpperCase() : t].repeat(missing);
+    }
+    const adv = c === "w" ? mat : -mat;
+    return html + (adv > 0 ? `<span class="adv">+${adv}</span>` : "");
+  };
+  const bottom = viewFlipped() ? "b" : "w";
+  $("capBottom").innerHTML = takenBy(bottom);
+  $("capTop").innerHTML = takenBy(bottom === "w" ? "b" : "w");
+}
+
+function showGameOver() {
+  overlay.innerHTML = `<div class="big">${outcomeKo()}</div><div>${S.result}</div>`;
+  const row = document.createElement("div"); row.className = "seg";
+  const again = document.createElement("button"); again.className = "primary"; again.textContent = "새 게임";
+  again.onclick = () => { overlay.style.display = "none"; newGame(); };
+  const view = document.createElement("button"); view.textContent = "보드 보기";
+  view.onclick = () => { overlay.style.display = "none"; };
+  row.append(again, view); overlay.appendChild(row);
+  overlay.style.display = "flex";
+}
+
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove("show"), 1600);
+}
+
+// ---- interaction ----
+const canMove = () => S && !thinking && !S.over && S.turn === myColor;
+const isMine = (p) => p && isWhite(p) === (myColor === "w");
+const movesBetween = (a, b) => S.legal.filter((m) => sqIdx(m.slice(0, 2)) === a && sqIdx(m.slice(2, 4)) === b);
+
+async function tryMove(from, to) {
+  const cands = movesBetween(from, to);
+  if (!cands.length) return false;
+  let uci = cands[0];
+  if (cands.length > 1) uci = await askPromotion(cands);
+  selected = null;
+  if (uci) await playMove(uci); else render();
+  return true;
+}
+
+async function clickSquare(i) {
+  if (!canMove()) return;
+  if (selected !== null && await tryMove(selected, i)) return;
+  selected = isMine(S.squares[i]) && i !== selected ? i : null;
   render();
 }
+
+// Pointer events give one code path for mouse clicks, mouse drags and touch.
+boardEl.addEventListener("pointerdown", (e) => {
+  const sq = e.target.closest(".sq"); if (!sq || !canMove()) return;
+  const i = +sq.dataset.i;
+  if (!isMine(S.squares[i])) { clickSquare(i); return; }
+  e.preventDefault();
+  const wasSelected = selected === i;
+  if (!wasSelected) { selected = i; render(); }
+  const el = squareEl(i).querySelector(".pc");
+  drag = { from: i, x: e.clientX, y: e.clientY, moved: false, el, ghost: null, wasSelected };
+});
+window.addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return;
+  if (!drag.moved) {
+    drag.moved = true;
+    drag.ghost = document.createElement("div");
+    drag.ghost.className = "ghost " + (isWhite(S.squares[drag.from]) ? "w" : "b");
+    drag.ghost.textContent = GLYPH[S.squares[drag.from]];
+    document.body.appendChild(drag.ghost);
+    drag.el && drag.el.classList.add("dragging");
+  }
+  drag.ghost.style.left = e.clientX + "px"; drag.ghost.style.top = e.clientY + "px";
+  boardEl.querySelectorAll(".hover").forEach((x) => x.classList.remove("hover"));
+  const over = document.elementFromPoint(e.clientX, e.clientY)?.closest(".sq");
+  if (over && movesBetween(drag.from, +over.dataset.i).length) over.classList.add("hover");
+});
+window.addEventListener("pointerup", async (e) => {
+  if (!drag) return;
+  const d = drag; drag = null;
+  if (!d.moved) {                       // a plain click on own piece: toggle selection
+    if (d.wasSelected) { selected = null; render(); }
+    return;
+  }
+  d.ghost.remove();
+  const over = document.elementFromPoint(e.clientX, e.clientY)?.closest(".sq");
+  if (!(over && await tryMove(d.from, +over.dataset.i))) render();
+});
 
 function askPromotion(cands) {
   return new Promise((resolve) => {
@@ -231,17 +359,18 @@ function askPromotion(cands) {
     overlay.innerHTML = "<div>프로모션할 기물을 고르세요</div>";
     const box = document.createElement("div"); box.className = "promo";
     for (const [k, g] of Object.entries(pieces)) {
-      const b = document.createElement("button"); b.textContent = g;
+      const b = document.createElement("button"); b.textContent = g; b.dataset.p = k;
       b.onclick = () => { overlay.style.display = "none"; resolve(cands.find((m) => m.endsWith(k))); };
       box.appendChild(b);
     }
-    overlay.appendChild(box); overlay.style.display = "flex";
+    const cancel = document.createElement("button"); cancel.textContent = "취소";
+    cancel.onclick = () => { overlay.style.display = "none"; resolve(null); };
+    overlay.append(box, cancel); overlay.style.display = "flex";
   });
 }
 
 async function playMove(uci) {
-  const r = await call({ cmd: "play", uci });
-  S = r.state; moveList.push(uci); render();
+  S = (await call({ cmd: "play", uci })).state; render();
   await maybeAI();
 }
 
@@ -249,37 +378,50 @@ async function maybeAI() {
   if (S.over || S.turn === myColor) return;
   thinking = true; render();
   await new Promise((r) => setTimeout(r, 50));
-  const r = await call({ cmd: "ai", depth });
-  moveList.push(r.move); S = r.state; thinking = false; render();
+  try {
+    S = (await call({ cmd: "ai", depth, time: timeLimit })).state;
+  } finally { thinking = false; }
+  render();
 }
 
 async function newGame() {
   if (thinking) return;
-  myColor = pendingColor; selected = null; moveList = [];
+  myColor = pendingColor; selected = null; overlay.style.display = "none";
   S = (await call({ cmd: "new" })).state; render();
   await maybeAI();
 }
 
 async function undo() {
-  if (thinking || !moveList.length) return;
-  // undo back to my turn: one ply if AI hasn't moved yet (game over on my move), otherwise two
-  const n = S.turn === myColor ? 2 : 1;
-  const k = Math.min(n, moveList.length);
+  if (thinking || !S.sans.length) return;
+  // Go back to my turn: two plies normally, one if the game ended on my own move.
+  const k = Math.min(S.turn === myColor ? 2 : 1, S.sans.length);
   S = (await call({ cmd: "undo", n: k })).state;
-  moveList.splice(-k); selected = null; render();
-  await maybeAI();  // if we undid to AI's turn (e.g. playing black from start)
+  selected = null; overlay.style.display = "none"; render();
+  await maybeAI();  // e.g. undoing back to the start while playing Black
 }
 
-function segment(id, attr, onPick) {
+async function copy(text, what) {
+  try { await navigator.clipboard.writeText(text); toast(what + " 복사됨"); }
+  catch { prompt(what + " (직접 복사하세요)", text); }
+}
+
+function segment(id, onPick) {
   $(id).querySelectorAll("button").forEach((b) => b.onclick = () => {
     $(id).querySelectorAll("button").forEach((x) => x.classList.remove("on"));
-    b.classList.add("on"); onPick(b.dataset[attr]);
+    b.classList.add("on"); onPick(b.dataset);
   });
 }
-segment("colorSeg", "c", (c) => { pendingColor = c; newGame(); });
-segment("depthSeg", "d", (d) => { depth = +d; });
+segment("colorSeg", (d) => { pendingColor = d.c; newGame(); });
+segment("depthSeg", (d) => { depth = +d.d; timeLimit = +(d.t || 0); });
 $("newBtn").onclick = newGame;
 $("undoBtn").onclick = undo;
+$("flipBtn").onclick = () => { flipped = !flipped; render(); };
+$("pgnBtn").onclick = async () => {
+  if (!S) return;
+  const [w, b] = myColor === "w" ? ["You", "AI"] : ["AI", "You"];
+  copy((await call({ cmd: "pgn", white: w, black: b })).text, "PGN");
+};
+$("fenBtn").onclick = () => S && copy(S.fen, "FEN");
 </script>
 </body>
 </html>
