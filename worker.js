@@ -7,13 +7,14 @@ from engine import Board, Move
 from ai import choose_move
 
 board = Board()
-sans = []          # SAN of every move played, parallel to board.history
+sans = []          # SAN of every move played
+played = []        # Move objects of every move played (same order as sans)
 start_fen = None   # set when the game started from a custom position
 start = (1, False) # (fullmove number, black moves first) of the starting position
 
 def state():
     legal = [str(m) for m in board.legal_moves()]
-    last = board.history[-1][0] if board.history else None
+    last = played[-1] if played else None
     return json.dumps({
         "squares": board.squares,
         "turn": board.turn,
@@ -32,6 +33,7 @@ def state():
 
 def _push(m):
     sans.append(board.san(m))
+    played.append(m)
     board.push(m)
 
 def _check_position(b):
@@ -46,11 +48,11 @@ def _check_position(b):
 def new_game(fen=None):
     # Build and validate the new position fully before touching the current game,
     # so a rejected FEN leaves the worker and the page showing the same position.
-    global board, sans, start_fen, start
+    global board, sans, played, start_fen, start
     new = Board(fen) if fen else Board()
     if fen:
         _check_position(new)
-    board, sans = new, []
+    board, sans, played = new, [], []
     start_fen = new.fen() if fen else None
     start = (new.fullmove, new.turn == "b")
     return state()
@@ -68,9 +70,24 @@ def ai(depth, time_limit):
     return state()
 
 def undo(n):
-    for _ in range(min(n, len(board.history))):
-        board.pop(); sans.pop()
+    for _ in range(min(n, len(played))):
+        board.pop(); sans.pop(); played.pop()
     return state()
+
+def frame(n):
+    # Position after the first n moves of this game, for the replay view.
+    # Rebuilt from the start position so the live board is never touched.
+    b = Board(start_fen) if start_fen else Board()
+    moves = played[:max(0, n)]
+    for m in moves:
+        b.push(m, _record=False)
+    return json.dumps({
+        "squares": b.squares,
+        "turn": b.turn,
+        "check": b.in_check(),
+        "last": str(moves[-1]) if moves else None,
+        "captured": b.captured_pieces(),
+    })
 
 def pgn(white, black):
     moves = []
@@ -113,6 +130,7 @@ onmessage = async ({ data }) => {
     else if (data.cmd === "play") out = { state: call(`play(${q(data.uci)})`) };
     else if (data.cmd === "ai") out = { state: call(`ai(${data.depth | 0}, ${+data.time || 0})`) };
     else if (data.cmd === "undo") out = { state: call(`undo(${data.n | 0})`) };
+    else if (data.cmd === "frame") out = { frame: call(`frame(${data.n | 0})`) };
     else if (data.cmd === "pgn") out = { text: py.runPython(`pgn(${q(data.white)}, ${q(data.black)})`) };
     postMessage({ type: "result", id: data.id, ...out });
   } catch (e) {

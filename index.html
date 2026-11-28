@@ -94,6 +94,13 @@
   }
   .moves .n { color: var(--muted); }
   .moves .cur { background: #3a3c42; border-radius: 3px; padding: 0 3px; margin-left: -3px; }
+  .moves [data-ply] { cursor: pointer; border-radius: 3px; }
+  .moves [data-ply]:hover { background: #303237; }
+  .moves .viewing { background: var(--accent); color: #fff; padding: 0 3px; margin-left: -3px; }
+  .nav { margin-top: 6px; }
+  .nav button { padding: 6px 4px; }
+  .board.replay { outline: 3px solid var(--accent); outline-offset: 2px; }
+  label small, button small { font-size: 11px; opacity: .75; }
   .overlay {
     position: absolute; inset: 0; display: flex; flex-direction: column; gap: 12px;
     align-items: center; justify-content: center; background: rgba(20,20,22,.85);
@@ -157,9 +164,9 @@
       </div>
     </div>
     <div>
-      <label>AI 난이도</label>
-      <div class="seg" id="depthSeg">
-        <button data-d="1">쉬움</button><button data-d="2" class="on">보통</button><button data-d="3">어려움</button><button data-d="5" data-t="3">최강</button>
+      <label>AI 난이도 (수당 생각 시간)</label>
+      <div class="seg" id="levelSeg">
+        <button data-t="0.3">쉬움 <small>0.3초</small></button><button data-t="1" class="on">보통 <small>1초</small></button><button data-t="3">어려움 <small>3초</small></button>
       </div>
     </div>
     <div class="seg">
@@ -168,8 +175,11 @@
       <button id="flipBtn" title="보드 뒤집기">⇅</button>
     </div>
     <div>
-      <label>기보</label>
+      <label>기보 <small>(수를 누르면 그 국면을 볼 수 있어요)</small></label>
       <div class="moves" id="moves"></div>
+      <div class="seg nav">
+        <button id="navFirst" title="처음 (Home)">⏮</button><button id="navPrev" title="이전 (←)">◀</button><button id="navNext" title="다음 (→)">▶</button><button id="navLast" title="현재 국면 (End)">⏭</button>
+      </div>
     </div>
     <div class="seg">
       <button id="pgnBtn">PGN 복사</button>
@@ -195,7 +205,11 @@ const boardEl = $("board"), overlay = $("overlay"), statusEl = $("status");
 
 let S = null;               // game state from the engine
 let myColor = "w", pendingColor = "w", flipped = false;
-let depth = 2, timeLimit = 0, selected = null, thinking = false;
+// Difficulty is a time budget; iterative deepening goes as deep as the time allows.
+const MAX_DEPTH = 12;
+let timeLimit = 1, selected = null, thinking = false;
+let viewPly = null, viewFrame = null; // replay: ply being viewed (null = live game) and its position
+let frameCache = {}, frameToken = 0;
 let drag = null;            // {from, ghost, el, moved, pointerId}
 let busy = 0;               // engine requests in flight; the board is locked while > 0
 let restartPending = false; // new game requested while the AI was thinking
@@ -228,22 +242,26 @@ function squareEl(i) {
 }
 
 function render() {
+  if (viewPly !== null && viewPly >= S.sans.length) { viewPly = null; viewFrame = null; }
+  const live = viewPly === null;
+  const B = live ? S : viewFrame;             // position to draw
   boardEl.innerHTML = "";
+  boardEl.classList.toggle("replay", !live);
   const f = viewFlipped();
-  const targets = selected === null ? [] :
+  const targets = !live || selected === null ? [] :
     S.legal.filter((m) => sqIdx(m.slice(0, 2)) === selected).map((m) => sqIdx(m.slice(2, 4)));
-  const lastSqs = S.last ? [sqIdx(S.last.slice(0, 2)), sqIdx(S.last.slice(2, 4))] : [];
-  const kingInCheck = S.check ? S.squares.indexOf(S.turn === "w" ? "K" : "k") : -1;
+  const lastSqs = B.last ? [sqIdx(B.last.slice(0, 2)), sqIdx(B.last.slice(2, 4))] : [];
+  const kingInCheck = B.check ? B.squares.indexOf(B.turn === "w" ? "K" : "k") : -1;
 
   for (let row = 0; row < 8; row++) {
     for (let col = 0; col < 8; col++) {
       const rank = f ? row : 7 - row, file = f ? 7 - col : col;
-      const i = rank * 8 + file, p = S.squares[i];
+      const i = rank * 8 + file, p = B.squares[i];
       const d = document.createElement("div");
       d.className = "sq " + ((rank + file) % 2 ? "l" : "d");
       d.dataset.i = i;
       if (lastSqs.includes(i)) d.classList.add("last");
-      if (i === selected) d.classList.add("sel");
+      if (live && i === selected) d.classList.add("sel");
       if (i === kingInCheck) d.classList.add("check");
       if (targets.includes(i)) d.classList.add("target", ...(p ? ["cap"] : []));
       if (p) {
@@ -258,6 +276,9 @@ function render() {
   }
   renderStatus(); renderMoves(); renderCaptured();
   $("undoBtn").disabled = thinking || busy > 0 || S.sans.length === 0;
+  const at = live ? S.sans.length : viewPly;
+  $("navFirst").disabled = $("navPrev").disabled = at === 0;
+  $("navNext").disabled = $("navLast").disabled = live;
   if (S.over && !thinking && !gameOverShown) { gameOverShown = true; showGameOver(); }
 }
 
@@ -273,32 +294,50 @@ function outcomeKo() {
 }
 
 function renderStatus() {
-  statusEl.classList.toggle("over", S.over);
+  statusEl.classList.toggle("over", S.over && viewPly === null);
+  if (viewPly !== null) {
+    statusEl.textContent = viewPly === 0 ? "기보 보기: 시작 국면 (⏭로 현재 국면)" : `기보 보기: ${moveLabel(viewPly - 1)} 뒤 (⏭로 현재 국면)`;
+    return;
+  }
   if (S.over) statusEl.textContent = outcomeKo();
   else if (thinking) statusEl.textContent = "AI가 생각 중…";
   else statusEl.textContent = (S.turn === myColor ? "당신 차례" : "AI 차례") + (S.check ? " — 체크!" : "");
 }
 
+// "12. Nf3" / "12... Nf6" for the move at sans index k
+function moveLabel(k) {
+  const pos = k + (S.blackFirst ? 1 : 0);
+  return `${S.startMove + Math.floor(pos / 2)}${pos % 2 ? "..." : "."} ${S.sans[k]}`;
+}
+
 function renderMoves() {
   const el = $("moves"); el.innerHTML = "";
+  const off = S.blackFirst ? 1 : 0;
   const seq = (S.blackFirst ? [null] : []).concat(S.sans);   // null = white's move before the start
   const n = seq.length;
   for (let i = 0; i < n; i += 2) {
-    const cell = (k) => k >= n ? "<span></span>" : seq[k] === null ? "<span>…</span>"
-      : `<span${k === n - 1 ? ' class="cur"' : ""}>${seq[k]}</span>`;
+    const cell = (k) => {
+      if (k >= n) return "<span></span>";
+      if (seq[k] === null) return "<span>…</span>";
+      const ply = k - off + 1;                                // position after this move
+      const cls = viewPly !== null ? (ply === viewPly ? "viewing" : "") : (k === n - 1 ? "cur" : "");
+      return `<span data-ply="${ply}"${cls ? ` class="${cls}"` : ""}>${seq[k]}</span>`;
+    };
     el.insertAdjacentHTML("beforeend", `<span class="n">${S.startMove + i / 2}.</span>${cell(i)}${cell(i + 1)}`);
   }
-  el.scrollTop = el.scrollHeight;
+  const mark = el.querySelector(".viewing");
+  if (mark) mark.scrollIntoView({ block: "nearest" }); else if (viewPly === null) el.scrollTop = el.scrollHeight;
 }
 
 // Pieces each side has captured (from the engine's move record, so promotions
 // are not mistaken for captures) and the material balance on the board.
 function renderCaptured() {
+  const B = viewPly === null ? S : viewFrame;   // follow the replayed position too
   let mat = 0;
-  for (const p of S.squares) if (p) mat += (isWhite(p) ? 1 : -1) * VALUE[p.toLowerCase()];
+  for (const p of B.squares) if (p) mat += (isWhite(p) ? 1 : -1) * VALUE[p.toLowerCase()];
   const order = "qrbnp";
   const takenBy = (c) => {          // opponent pieces that side c has taken
-    const victims = S.captured.filter((p) => isWhite(p) !== (c === "w"))
+    const victims = B.captured.filter((p) => isWhite(p) !== (c === "w"))
       .sort((a, b) => order.indexOf(a.toLowerCase()) - order.indexOf(b.toLowerCase()));
     const adv = c === "w" ? mat : -mat;
     return victims.map((p) => GLYPH[p]).join("") + (adv > 0 ? `<span class="adv">+${adv}</span>` : "");
@@ -325,7 +364,7 @@ function toast(msg) {
 }
 
 // ---- interaction ----
-const canMove = () => S && !thinking && !busy && !promoResolve && !S.over && S.turn === myColor;
+const canMove = () => S && viewPly === null && !thinking && !busy && !promoResolve && !S.over && S.turn === myColor;
 const isMine = (p) => p && isWhite(p) === (myColor === "w");
 const movesBetween = (a, b) => S.legal.filter((m) => sqIdx(m.slice(0, 2)) === a && sqIdx(m.slice(2, 4)) === b);
 
@@ -446,7 +485,7 @@ async function maybeAI() {
   render(); renderThink();
   await new Promise((r) => setTimeout(r, 50));
   try {
-    S = (await call({ cmd: "ai", depth, time: timeLimit })).state;
+    S = (await call({ cmd: "ai", depth: MAX_DEPTH, time: timeLimit })).state;
     think.last = { san: S.sans[S.sans.length - 1], secs: (performance.now() - think.start) / 1000 };
   } finally { thinking = false; clearInterval(think.timer); }
   render(); renderThink();
@@ -457,7 +496,7 @@ async function newGame() {
   cancelPromotion();
   if (thinking || busy) { restartPending = true; statusEl.textContent = "AI 수가 끝나면 새 게임을 시작해요…"; return; }
   myColor = pendingColor; selected = null; gameOverShown = false; overlay.style.display = "none";
-  clearThink();
+  clearThink(); resetReplay();
   S = (await call({ cmd: "new" })).state; render();
   await maybeAI();
 }
@@ -472,7 +511,7 @@ async function loadFenFromUrl() {
   if (flushRestart()) return;
   myColor = pendingColor = S.turn;
   document.querySelectorAll("#colorSeg button").forEach((b) => b.classList.toggle("on", b.dataset.c === myColor));
-  selected = null; gameOverShown = false; render(); clearThink();
+  selected = null; gameOverShown = false; resetReplay(); render(); clearThink();
 }
 
 async function undo() {
@@ -481,10 +520,41 @@ async function undo() {
   // Go back to my turn: two plies normally, one if the game ended on my own move.
   const k = Math.min(S.turn === myColor ? 2 : 1, S.sans.length);
   S = (await call({ cmd: "undo", n: k })).state;
-  selected = null; gameOverShown = false; overlay.style.display = "none"; render(); clearThink();
+  selected = null; gameOverShown = false; overlay.style.display = "none"; resetReplay(); render(); clearThink();
   if (flushRestart()) return;
   await maybeAI();  // e.g. undoing back to the start while playing Black
 }
+
+// ---- replay ----
+function resetReplay() { viewPly = null; viewFrame = null; frameCache = {}; frameToken++; }
+
+async function goPly(n) {
+  if (!S) return;
+  n = Math.max(0, Math.min(n, S.sans.length));
+  const token = ++frameToken;                       // ignore answers to older clicks
+  if (n === S.sans.length) { viewPly = null; viewFrame = null; render(); return; }
+  let fr = frameCache[n];
+  if (!fr) {
+    try { fr = (await call({ cmd: "frame", n })).frame; } catch { return; }
+    frameCache[n] = fr;
+  }
+  if (token !== frameToken || n >= S.sans.length) return;  // newer click, or the game changed meanwhile
+  selected = null; viewPly = n; viewFrame = fr; render();
+}
+const shownPly = () => (viewPly === null ? S.sans.length : viewPly);
+$("moves").addEventListener("click", (e) => {
+  const t = e.target.closest("[data-ply]"); if (t) goPly(+t.dataset.ply);
+});
+$("navFirst").onclick = () => goPly(0);
+$("navPrev").onclick = () => goPly(shownPly() - 1);
+$("navNext").onclick = () => goPly(shownPly() + 1);
+$("navLast").onclick = () => goPly(Infinity);
+window.addEventListener("keydown", (e) => {
+  if (!S || e.target.closest("input, textarea") || e.altKey || e.ctrlKey || e.metaKey) return;
+  const go = { ArrowLeft: shownPly() - 1, ArrowRight: shownPly() + 1, Home: 0, End: Infinity }[e.key];
+  if (go === undefined) return;
+  e.preventDefault(); goPly(go);
+});
 
 async function copy(text, what) {
   try { await navigator.clipboard.writeText(text); toast(what + " 복사됨"); }
@@ -498,7 +568,7 @@ function segment(id, onPick) {
   });
 }
 segment("colorSeg", (d) => { pendingColor = d.c; newGame(); });
-segment("depthSeg", (d) => { depth = +d.d; timeLimit = +(d.t || 0); });
+segment("levelSeg", (d) => { timeLimit = +d.t; });
 $("newBtn").onclick = newGame;
 $("undoBtn").onclick = undo;
 $("flipBtn").onclick = () => { flipped = !flipped; render(); };
