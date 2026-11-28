@@ -12,3 +12,12 @@ from engine import Board, Move
 
 # AI (ai.py, written by Codex)
 choose_move(board, depth=3) -> Move   # minimax with alpha-beta; must not leave board modified
+
+# v2 additions (engine.py / ai.py, owned by Codex on feature/ai)
+- board.san(move) -> str   # SAN for a legal move in the CURRENT position, before pushing it.
+                           # e.g. 'e4', 'Nf3', 'Nbd7', 'exd5', 'e8=Q', 'O-O', 'O-O-O', with '+' for check, '#' for mate.
+- board.fen() -> str       # full FEN of the current position (6 fields); Board(board.fen()) reproduces it.
+- choose_move(board, depth=3, time_limit=None) -> Move
+    depth: maximum search depth. time_limit: seconds (float) or None.
+    With time_limit, use iterative deepening up to `depth` and return the best move from the last completed iteration.
+    Must still leave the board unchanged. Existing call choose_move(board, depth) keeps working.
