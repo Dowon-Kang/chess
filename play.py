@@ -14,17 +14,31 @@ from ai import choose_move
 HELP = "e2e4 / Nf3 / O-O, 'moves', 'history', 'fen', 'pgn', 'undo', 'quit'"
 
 
-def pgn_text(sans, result, white, black):
+def numbered(sans, start_move, black_first):
+    """Yield (move_number, white_san, black_san) rows; '...' fills a missing white move."""
+    seq = (["..."] if black_first else []) + list(sans)
+    for i in range(0, len(seq), 2):
+        yield start_move + i // 2, seq[i], seq[i + 1] if i + 1 < len(seq) else ""
+
+
+def pgn_text(sans, result, white, black, start_fen=None):
+    """PGN for the game; a custom start position adds SetUp/FEN tags and numbering from it."""
+    move, black_first = 1, False
+    tags = [("White", white), ("Black", black), ("Result", result)]
+    if start_fen:
+        f = start_fen.split()
+        black_first = f[1] == "b"
+        move = int(f[5]) if len(f) > 5 else 1
+        tags += [("SetUp", "1"), ("FEN", start_fen)]
     parts = []
-    for i, s in enumerate(sans):
-        parts.append((f"{i // 2 + 1}. " if i % 2 == 0 else "") + s)
-    return f'[White "{white}"]\n[Black "{black}"]\n[Result "{result}"]\n\n' + " ".join(parts + [result])
+    for n, w, b in numbered(sans, move, black_first):
+        parts.append(f"{n}... {b}" if w == "..." else f"{n}. {w}" + (f" {b}" if b else ""))
+    head = "\n".join(f'[{k} "{v}"]' for k, v in tags)
+    return head + "\n\n" + " ".join([p for p in parts if p] + [result])
 
 
-def history_text(sans):
-    rows = []
-    for i in range(0, len(sans), 2):
-        rows.append(f"{i // 2 + 1:>3}. {sans[i]:<8} {sans[i + 1] if i + 1 < len(sans) else ''}")
+def history_text(sans, start_move=1, black_first=False):
+    rows = [f"{n:>3}. {w:<8} {b}" for n, w, b in numbered(sans, start_move, black_first)]
     return "\n".join(rows) or "(no moves yet)"
 
 
@@ -40,6 +54,7 @@ def main():
 
     b = Board(a.fen) if a.fen else Board()
     sans = []
+    start_move, black_first = b.fullmove, b.turn == "b"
     names = ("AI", "AI") if a.ai_vs_ai else (("You", "AI") if a.color == "w" else ("AI", "You"))
     ply = 0
     while not b.is_game_over() and ply < a.max_moves:
@@ -60,13 +75,13 @@ def main():
                 print(" ".join(b.san(m) for m in b.legal_moves()))
                 continue
             if txt == "history":
-                print(history_text(sans))
+                print(history_text(sans, start_move, black_first))
                 continue
             if txt == "fen":
                 print(b.fen())
                 continue
             if txt == "pgn":
-                print(pgn_text(sans, b.result(), *names))
+                print(pgn_text(sans, b.result(), *names, a.fen))
                 continue
             if txt == "undo":
                 if len(b.history) >= 2:
@@ -81,7 +96,7 @@ def main():
         ply += 1
     print("\n" + str(b))
     print(f"Result: {b.result()} - {b.outcome_text() if b.is_game_over() else 'ply cap reached'}")
-    print("\n" + pgn_text(sans, b.result(), *names))
+    print("\n" + pgn_text(sans, b.result(), *names, a.fen))
 
 
 if __name__ == "__main__":
