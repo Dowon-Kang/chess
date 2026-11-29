@@ -4,7 +4,7 @@ importScripts("https://cdn.jsdelivr.net/pyodide/v0.27.2/full/pyodide.js");
 const BRIDGE = `
 import json
 from engine import Board, Move
-from ai import choose_move
+from ai import choose_move, evaluate_position
 
 board = Board()
 sans = []          # SAN of every move played
@@ -226,6 +226,7 @@ onmessage = async ({ data }) => {
     else if (data.cmd === "pgnload") out = { state: call(`load_pgn(${q(data.text)})`) };
     else if (data.cmd === "restore") out = { state: call(`restore(${data.fen ? q(data.fen) : "None"}, ${q(data.moves)})`) };
     else if (data.cmd === "hint") out = { hint: call(`hint(${+data.time || 0.5})`) };
+    else if (data.cmd === "eval") out = { eval: py.runPython("evaluate_position(board)") };   // centipawns, White's view
     else if (data.cmd === "pgn") out = { text: py.runPython(`pgn(${q(data.white)}, ${q(data.black)})`) };
     else throw new Error("unknown command: " + data.cmd);
     postMessage({ type: "result", id: data.id, ...out });
