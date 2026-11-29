@@ -1,7 +1,8 @@
 """Alpha-beta chess move selection for the local engine."""
 
 from functools import lru_cache
-from random import Random, choice
+from math import exp
+from random import Random, choice, choices
 from time import monotonic
 
 from engine import BISHOP_D, KING, KNIGHT, ROOK_D, Board, Move
@@ -14,6 +15,11 @@ _QUIESCENCE_DEPTH = 4
 _TT_CAPACITY = 32_768
 _REPETITION_PENALTY = 80
 _LOSS_LABELS = ((10, "best"), (50, "good"), (100, "inaccuracy"), (250, "mistake"))
+# Maximum depth, candidate count, and tolerance for centipawn loss for levels 1–9.
+_SKILL_SETTINGS = (
+    (0, 12, 500), (0, 10, 260), (1, 10, 220), (1, 8, 120), (2, 7, 55),
+    (2, 6, 36), (3, 5, 28), (4, 4, 12), (5, 3, 6),
+)
 _EXACT, _LOWER, _UPPER = range(3)
 _CENTER = (-3, -2, -1, 0, 0, -1, -2, -3)
 _PAWN_ADVANCE = (0, 0, 3, 8, 15, 24, 34, 0)
@@ -527,16 +533,89 @@ def _search_root(board, moves, depth, table, history_key, repetition_penalty, de
     return best_move
 
 
-def choose_move(board: Board, depth: int = 3, time_limit: float | None = None) -> Move | None:
+def _mate_in_one(board, moves):
+    for move in moves:
+        board.push(move, _record=False)
+        try:
+            if board.is_checkmate():
+                return move
+        finally:
+            board.pop(_record=False)
+    return None
+
+
+def _skill_move(board, moves, depth, deadline, skill):
+    depth_cap, candidate_count, tolerance = _SKILL_SETTINGS[skill - 1]
+    max_depth = min(max(1, depth), depth_cap)
+    candidates = []
+    for move in moves:
+        board.push(move)
+        try:
+            candidates.append((move, -_evaluate(board)))
+        finally:
+            board.pop()
+
+    if max_depth:
+        table = {}
+        history_key = sum(_zobrist(position) for position in board.positions[-board.halfmove - 1:])
+        repetition_penalty = _REPETITION_PENALTY if _evaluate(board) >= _REPETITION_PENALTY else 0
+        depths = (max_depth,) if deadline is None else range(1, max_depth + 1)
+        ordered = _ordered_moves(board, moves)
+        for iteration in depths:
+            scores = []
+            best_score = -_MATE
+            killers = {}
+            try:
+                for move in ordered:
+                    # Moves outside the sampling band need only an upper bound.
+                    floor = max(-_MATE, best_score - 4 * tolerance)
+                    board.push(move)
+                    try:
+                        score = -_search(board, iteration - 1, 1, -_MATE, -floor, killers,
+                                         deadline, table, history_key, repetition_penalty)
+                    finally:
+                        board.pop()
+                    if score > floor:
+                        scores.append((move, score))
+                        best_score = max(best_score, score)
+            except _SearchTimeout:
+                break
+            candidates = scores
+            best = max(scores, key=lambda candidate: candidate[1])[0]
+            ordered.remove(best)
+            ordered.insert(0, best)
+
+    candidates.sort(key=lambda candidate: candidate[1], reverse=True)
+    best_score = candidates[0][1]
+    pool = [(move, exp((score - best_score) / tolerance))
+            for move, score in candidates[:candidate_count] if best_score - score <= 4 * tolerance]
+    moves, weights = zip(*pool)
+    return choices(moves, weights=weights, k=1)[0]
+
+
+def choose_move(board: Board, depth: int = 3, time_limit: float | None = None,
+                skill: int | None = None) -> Move | None:
     """Return a legal book or search move, or None when the game is over.
 
-    A time limit in seconds enables iterative deepening. If depth one cannot
-    finish in time, return the first ordered legal move.
+    A time limit in seconds enables iterative deepening. The strongest search
+    falls back to the first ordered legal move if depth one cannot finish.
+    Skill levels 1–9 limit search and sample candidate moves. Level 10 uses
+    the strongest search. Explicit levels 4–10 always take mate in one.
     """
+    if skill is not None and (type(skill) is not int or not 1 <= skill <= 10):
+        raise ValueError("skill must be an integer from 1 to 10 or None")
     deadline = None if time_limit is None else monotonic() + time_limit
     moves = board.legal_moves()
     if not moves or _is_draw(board):
         return None
+
+    if skill is not None:
+        if skill >= 4:
+            mate = _mate_in_one(board, moves)
+            if mate is not None:
+                return mate
+        if skill < 10:
+            return _skill_move(board, moves, depth, deadline, skill)
 
     if board.fullmove <= 3:
         book_moves = _opening_book().get(board.positions[-1], ())
@@ -677,6 +756,10 @@ if __name__ == "__main__":
         "KQkq", None, 0, 1
     )
 
+    for level in range(1, 11):
+        assert choose_move(board, time_limit=0, skill=level) in board.legal_moves()
+        assert board.squares == squares and board.positions == positions and not board.history
+
     mate = Board("7k/5Q2/6K1/8/8/8/8/8 w - - 0 1")
     mate.push(choose_move(mate))
     assert mate.is_checkmate()
@@ -685,6 +768,14 @@ if __name__ == "__main__":
     table = {}
     assert _search(mate, 1, 1, -_MATE, _MATE, {}, table=table) == 1 - _MATE
     assert _search(mate, 1, 3, -_MATE, _MATE, {}, table=table) == 3 - _MATE
+
+    mate_in_one = Board("7k/5Q2/6K1/8/8/8/8/8 w - - 0 1")
+    for level in range(4, 11):
+        move = choose_move(mate_in_one, time_limit=0, skill=level)
+        assert not mate_in_one.history and mate_in_one.turn == "w"
+        mate_in_one.push(move)
+        assert mate_in_one.is_checkmate()
+        mate_in_one.pop()
 
     draw = Board("7k/8/6K1/8/8/8/8/8 b - - 0 1")
     assert choose_move(draw) is None
