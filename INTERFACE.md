@@ -23,3 +23,9 @@ choose_move(board, depth=3) -> Move   # minimax with alpha-beta; must not leave 
     With time_limit, use iterative deepening up to `depth` and return the best move from the last completed iteration.
     Must still leave the board unchanged. Existing call choose_move(board, depth) keeps working.
 - evaluate_position(board) -> int   # centipawns from White's perspective after a one-ply search with quiescence. Draws score 0, and mate scores near +/-100000 encode mate distance. Leaves the board unchanged.
+- analyze_move(board, move, time_limit=0.3) -> dict
+    `move` is a legal `Move` in the current position before pushing it. Raises `ValueError` for an illegal move or a finished game. Leaves the board unchanged.
+    `best` is the best move in UCI and `best_san` is its SAN. `eval_before` is the best line's score and `eval_after` is the played line's score, both in centipawns from White's perspective with the same mate encoding as `evaluate_position`.
+    `time_limit` is the search budget in seconds. Both scores use the deepest completed comparison up to depth 12, with a static comparison of legal successors if the first search times out. Analysis searches independently of the opening book.
+    `loss` is the nonnegative centipawn loss for the mover. `label` is `best` at <=10, `good` at <=50, `inaccuracy` at <=100, `mistake` at <=250, or `blunder` above 250.
+    `reasons` is a list of detected tactical tags, possibly empty. `hangs_piece` indicates a costly reply that takes a non-pawn piece, `misses_mate` a missed forced mate, `allows_mate` a newly allowed forced mate, and `misses_capture` a substantially better capture.
