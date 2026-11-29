@@ -1,11 +1,10 @@
 """Alpha-beta chess move selection for the local engine."""
 
 from functools import lru_cache
-from itertools import chain
 from random import Random, choice
 from time import monotonic
 
-from engine import Board, Move
+from engine import BISHOP_D, KING, KNIGHT, ROOK_D, Board, Move
 
 
 _MATERIAL = {"p": 100, "n": 320, "b": 330, "r": 500, "q": 900, "k": 0}
@@ -55,6 +54,97 @@ _OPENING_LINES = (
 
 class _SearchTimeout(Exception):
     pass
+
+
+def _rays(directions, limit):
+    geometry = []
+    for square in range(64):
+        rank, file = divmod(square, 8)
+        rays = []
+        for df, dr in directions:
+            ray = []
+            for step in range(1, limit + 1):
+                f, r = file + df * step, rank + dr * step
+                if not (0 <= f < 8 and 0 <= r < 8):
+                    break
+                ray.append(r * 8 + f)
+            if ray:
+                rays.append(tuple(ray))
+        geometry.append(tuple(rays))
+    return tuple(geometry)
+
+
+def _jumps(directions):
+    return tuple(tuple(ray[0] for ray in rays) for rays in _rays(directions, 1))
+
+
+_ROOK_RAYS = _rays(ROOK_D, 7)
+_BISHOP_RAYS = _rays(BISHOP_D, 7)
+_QUEEN_RAYS = tuple(rook + bishop for rook, bishop in zip(_ROOK_RAYS, _BISHOP_RAYS))
+_KNIGHT_JUMPS, _KING_JUMPS = _jumps(KNIGHT), _jumps(KING)
+_PAWN_JUMPS = (_jumps(((-1, -1), (1, -1))), _jumps(((-1, 1), (1, 1))))
+_SLIDER_RAYS = {"r": _ROOK_RAYS, "b": _BISHOP_RAYS, "q": _QUEEN_RAYS}
+_ENEMY_PIECES = (frozenset("PNBRQK"), frozenset("pnbrqk"))
+_ATTACKERS = (("p", "n", "k", "rq", "bq"), ("P", "N", "K", "RQ", "BQ"))
+
+
+def _is_attacked(squares, square, by_white):
+    pawn, knight, king, straight, diagonal = _ATTACKERS[by_white]
+    # A pawn's source lies one step in the direction opposite to its attack.
+    for source in _PAWN_JUMPS[not by_white][square]:
+        if squares[source] == pawn:
+            return True
+    for source in _KNIGHT_JUMPS[square]:
+        if squares[source] == knight:
+            return True
+    for source in _KING_JUMPS[square]:
+        if squares[source] == king:
+            return True
+    for ray in _ROOK_RAYS[square]:
+        for source in ray:
+            piece = squares[source]
+            if piece is not None:
+                if piece in straight:
+                    return True
+                break
+    for ray in _BISHOP_RAYS[square]:
+        for source in ray:
+            piece = squares[source]
+            if piece is not None:
+                if piece in diagonal:
+                    return True
+                break
+    return False
+
+
+def _capture_moves(squares, white, ep):
+    """Generate pseudo-legal captures without creating any quiet Move objects."""
+    moves = []
+    enemies = _ENEMY_PIECES[white]
+    pawn_jumps = _PAWN_JUMPS[white]
+    last_rank = 7 if white else 0
+    for source, piece in enumerate(squares):
+        if piece is None or piece in enemies:
+            continue
+        kind = piece.lower()
+        if kind == "p":
+            for target in pawn_jumps[source]:
+                if squares[target] in enemies or target == ep:
+                    Board._add_pawn(moves, source, target, last_rank)
+        elif kind in "nk":
+            jumps = _KNIGHT_JUMPS if kind == "n" else _KING_JUMPS
+            for target in jumps[source]:
+                if squares[target] in enemies:
+                    moves.append(Move(source, target))
+        else:
+            for ray in _SLIDER_RAYS[kind][source]:
+                for target in ray:
+                    victim = squares[target]
+                    if victim is not None:
+                        if victim in enemies:
+                            moves.append(Move(source, target))
+                        break
+    return moves
 
 
 @lru_cache(maxsize=1)
@@ -327,7 +417,7 @@ def _search(board, depth, ply, alpha, beta, killers, deadline=None, table=None, 
     squares = board.squares
     king = board.king_sq(white)
     king_lines = _KING_LINES[king]
-    checked = board.is_attacked(king, enemy)
+    checked = _is_attacked(squares, king, enemy)
     # Two returns to the same position need at least eight reversible plies.
     repeated = board.halfmove >= 8 and board.is_threefold()
     draw = repeated or board.halfmove >= 100 or (squares.count(None) >= 61 and board.is_insufficient_material())
@@ -347,14 +437,14 @@ def _search(board, depth, ply, alpha, beta, killers, deadline=None, table=None, 
         if _has_safe_pawn_push(squares, king_lines, white):
             return draw_score if draw else best
 
-    moves = board.pseudo_moves()
-    if not probe_only:
-        if captures_only:
-            captures, quiet = [], []
-            for move in moves:
-                (captures if _victim(board, move) is not None else quiet).append(move)
-            moves = chain(_ordered_moves(board, captures), quiet)
-        else:
+    tactical_moves = captures_only and not probe_only
+    if tactical_moves:
+        moves = _capture_moves(squares, white, board.ep)
+        if len(moves) > 1:
+            moves = _ordered_moves(board, moves)
+    else:
+        moves = board.pseudo_moves()
+        if not probe_only:
             killer = killers.get(ply) if depth > 0 else None
             moves = (_search_order(board, moves, killer, preferred) if preferred is not None
                      else _ordered_moves(board, moves, killer))
@@ -364,20 +454,20 @@ def _search(board, depth, ply, alpha, beta, killers, deadline=None, table=None, 
         victim = squares[move.to]
         en_passant = victim is None and move.to == board.ep and squares[move.frm] in "Pp"
         capture = victim is not None or en_passant
-        search_move = not probe_only and (capture or not captures_only)
+        search_move = not probe_only
         must_check = checked or king_lines[move.frm] or en_passant
         if not search_move and not must_check:
             return draw_score if draw else best
 
         board.push(move, _record=search_move)
         try:
-            if must_check and board.is_attacked(move.to if move.frm == king else king, enemy):
+            if must_check and _is_attacked(squares, move.to if move.frm == king else king, enemy):
                 continue
             has_legal_move = True
             if draw:
                 return draw_score
             if not search_move:
-                break  # Captures precede other moves at the horizon.
+                break
             score = -_search(board, depth - 1, ply + 1, -beta, -alpha, killers,
                              deadline, table, history_key, repetition_penalty)
         finally:
@@ -391,6 +481,9 @@ def _search(board, depth, ply, alpha, beta, killers, deadline=None, table=None, 
                 killers[ply] = move
             break
     if not has_legal_move:
+        # A quiet move still rules out stalemate when there were no legal captures.
+        if tactical_moves and (_has_safe_pawn_push(squares, king_lines, white) or board.legal_moves()):
+            return best
         # Prefer delivering mate sooner and delaying an unavoidable loss.
         best = ply - _MATE if checked else 0
     if key is not None:
@@ -474,6 +567,12 @@ def choose_move(board: Board, depth: int = 3, time_limit: float | None = None) -
     return best_move
 
 
+def evaluate_position(board: Board) -> int:
+    """Return a one-ply search score in centipawns, positive for White."""
+    score = _search(board, 1, 0, -_MATE, _MATE, {})
+    return score if board.turn == "w" else -score
+
+
 if __name__ == "__main__":
     for line in _OPENING_LINES:
         opening = Board()
@@ -496,12 +595,14 @@ if __name__ == "__main__":
     mate.push(choose_move(mate))
     assert mate.is_checkmate()
     assert choose_move(mate) is None
+    assert evaluate_position(mate) == _MATE
     table = {}
     assert _search(mate, 1, 1, -_MATE, _MATE, {}, table=table) == 1 - _MATE
     assert _search(mate, 1, 3, -_MATE, _MATE, {}, table=table) == 3 - _MATE
 
     draw = Board("7k/8/6K1/8/8/8/8/8 b - - 0 1")
     assert choose_move(draw) is None
+    assert evaluate_position(draw) == 0
     assert _search(draw, 0, 1, -_MATE, _MATE, {}) == 0
 
     repeat = Board("6nk/8/8/8/8/8/Q7/6NK b - - 0 1")

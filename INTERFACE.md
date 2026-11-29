@@ -22,3 +22,4 @@ choose_move(board, depth=3) -> Move   # minimax with alpha-beta; must not leave 
     depth: maximum search depth. time_limit: seconds (float) or None.
     With time_limit, use iterative deepening up to `depth` and return the best move from the last completed iteration.
     Must still leave the board unchanged. Existing call choose_move(board, depth) keeps working.
+- evaluate_position(board) -> int   # centipawns from White's perspective after a one-ply search with quiescence. Draws score 0, and mate scores near +/-100000 encode mate distance. Leaves the board unchanged.
