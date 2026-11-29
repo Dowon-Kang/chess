@@ -218,6 +218,11 @@
   :root:not(.mode-game) .game-only, :root:not(.mode-lesson) .lesson-only,
   :root:not(.mode-puzzle) .puzzle-only, :root.mode-puzzle .no-puzzle { display: none !important; }
   .puzzle-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
+  .pfilter { display: flex; gap: 8px; margin-bottom: 6px; }
+  .pfilter label { flex: 1; display: flex; flex-direction: column; gap: 3px; margin: 0; }
+  .pfilter select { font: inherit; font-size: 13px; padding: 5px; background: var(--btn, transparent); color: inherit; border: 1px solid currentColor; border-radius: 6px; }
+  .pfilter option { color: #000; background: #fff; }
+  .puzzle-grid button[hidden] { display: none; }
   .puzzle-grid button { padding: 6px 0; font-size: 13px; font-variant-numeric: tabular-nums; }
   .puzzle-grid button.solved { background: var(--accent-fill); color: var(--on-accent); }
   .puzzle-grid button.helped { box-shadow: inset 0 -3px 0 #e0a800; }
@@ -323,6 +328,10 @@
       <button id="puzzleRetry">↺ 다시</button><button id="puzzleHint">💡 힌트</button><button id="puzzleNext" class="primary">다음 ▶</button>
     </div>
     <div class="puzzle-only">
+      <div class="pfilter">
+        <label>난이도 <select id="puzzleLevel"><option value="">전체</option><option>입문</option><option>초급</option><option>중급</option></select></label>
+        <label>테마 <select id="puzzleCat"><option value="">전체</option><option>메이트</option><option>포크</option><option>핀</option><option>스큐어</option><option>디스커버드</option></select></label>
+      </div>
       <label>퍼즐 목록 <small>(초록: 풂, 노란 줄: 힌트 사용)</small></label>
       <div class="puzzle-grid" id="puzzleGrid"></div>
     </div>
@@ -373,26 +382,38 @@
 </div>
 <div class="toast" id="toast"></div>
 <script type="application/json" id="puzzleData">[
-  {"id": "p01", "theme": "백랭크 메이트", "fen": "6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1", "kind": "mate1", "sol": ["e1e8"], "accept": ["e1e8"]},
-  {"id": "p02", "theme": "스머더드 메이트", "fen": "6rk/6pp/8/6N1/8/8/8/6K1 w - - 0 1", "kind": "mate1", "sol": ["g5f7"], "accept": ["g5f7"]},
-  {"id": "p03", "theme": "스콜라 메이트", "fen": "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4", "kind": "mate1", "sol": ["h5f7"], "accept": ["h5f7"]},
-  {"id": "p04", "theme": "퀸과 킹", "fen": "7k/8/6K1/8/8/8/Q7/8 w - - 0 1", "kind": "mate1", "sol": ["a2a8"], "accept": ["a2a8"]},
-  {"id": "p05", "theme": "두 룩", "fen": "k7/7R/8/8/8/8/8/6RK w - - 0 1", "kind": "mate1", "sol": ["g1g8"], "accept": ["g1g8"]},
-  {"id": "p06", "theme": "아라비안 메이트", "fen": "7k/R7/5N2/8/8/8/8/K7 w - - 0 1", "kind": "mate1", "sol": ["a7h7"], "accept": ["a7h7"]},
-  {"id": "p07", "theme": "바보의 메이트 (흑)", "fen": "rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq g3 0 2", "kind": "mate1", "sol": ["d8h4"], "accept": ["d8h4"]},
-  {"id": "p08", "theme": "견장 메이트", "fen": "3rkr2/8/8/8/8/7Q/8/6K1 w - - 0 1", "kind": "mate1", "sol": ["h3e6"], "accept": ["h3e6"]},
-  {"id": "p11", "theme": "퀸 사이드 메이트", "fen": "k7/8/1K6/8/8/8/7Q/8 w - - 0 1", "kind": "mate1", "sol": ["h2h8"], "accept": ["h2h8"]},
-  {"id": "p12", "theme": "비숍과 퀸", "fen": "6k1/5p1p/6p1/8/8/8/1B3PPP/3Q2K1 w - - 0 1", "kind": "mate1", "sol": ["d1d8"], "accept": ["d1d8"]},
-  {"id": "p13", "theme": "흑의 백랭크", "fen": "4r1k1/5ppp/8/8/8/8/5PPP/6K1 b - - 0 1", "kind": "mate1", "sol": ["e8e1"], "accept": ["e8e1"]},
-  {"id": "p14", "theme": "룩과 킹", "fen": "5k2/8/5K2/8/8/8/8/7R w - - 0 1", "kind": "mate1", "sol": ["h1h8"], "accept": ["h1h8"]},
-  {"id": "t01", "theme": "나이트 포크", "fen": "r3k3/pp6/8/3N4/8/8/PP6/4K3 w - - 0 1", "kind": "tactic", "sol": ["d5c7", "e8d8", "c7a8"], "accept": ["d5c7"], "steps": 2, "target": 106, "gain": 500},
-  {"id": "t02", "theme": "스큐어", "fen": "8/7p/8/3k3q/8/8/6PP/R5K1 w - - 0 1", "kind": "tactic", "sol": ["a1a5", "d5e4", "a5h5"], "accept": ["a1a5"], "steps": 2, "target": 542, "gain": 900},
-  {"id": "t03", "theme": "퀸 포크", "fen": "r3k3/5pp1/8/8/8/8/2Q2PP1/4K3 w - - 0 1", "kind": "tactic", "sol": ["c2e4", "e8d8", "e4a8"], "accept": ["c2c6", "c2e4"], "steps": 2, "target": 757, "gain": 500},
-  {"id": "t04", "theme": "디스커버드 체크", "fen": "3k4/pp6/8/8/1q6/8/PP1B4/3RK3 w - - 0 1", "kind": "tactic", "sol": ["d2b4"], "accept": ["d2b4", "d2c3"], "steps": 1, "target": 768, "gain": 900},
-  {"id": "t05", "theme": "나이트 포크 (흑)", "fen": "4k3/pp6/8/8/3n4/8/1P3P2/Q3K3 b - - 0 1", "kind": "tactic", "sol": ["d4c2", "e1d1", "c2a1"], "accept": ["d4c2"], "steps": 2, "target": 130, "gain": 900},
-  {"id": "t06", "theme": "비숍 스큐어 (흑)", "fen": "4k3/pp6/8/8/8/5b2/2K2PP1/1Q6 b - - 0 1", "kind": "tactic", "sol": ["f3e4", "c2c3", "e4b1"], "accept": ["f3e4"], "steps": 2, "target": -122, "gain": 900},
-  {"id": "p09", "theme": "퀸 희생 스머더드", "fen": "5r1k/6pp/7N/8/8/8/Q7/6K1 w - - 0 1", "kind": "mate2", "sol": ["a2g8", "f8g8", "h6f7"], "accept": ["a2g8"]},
-  {"id": "p10", "theme": "룩 사다리", "fen": "7k/8/8/8/8/8/1R6/R5K1 w - - 0 1", "kind": "mate2", "sol": ["b2b7"], "accept": ["a1a7", "b2b7"]}
+  {"id": "p01", "theme": "백랭크 메이트", "level": "입문", "cat": "메이트", "fen": "6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1", "kind": "mate1", "sol": ["e1e8"], "accept": ["e1e8"]},
+  {"id": "p04", "theme": "퀸과 킹", "level": "입문", "cat": "메이트", "fen": "7k/8/6K1/8/8/8/Q7/8 w - - 0 1", "kind": "mate1", "sol": ["a2a8"], "accept": ["a2a8"]},
+  {"id": "p05", "theme": "두 룩", "level": "입문", "cat": "메이트", "fen": "k7/7R/8/8/8/8/8/6RK w - - 0 1", "kind": "mate1", "sol": ["g1g8"], "accept": ["g1g8"]},
+  {"id": "p11", "theme": "퀸 사이드 메이트", "level": "입문", "cat": "메이트", "fen": "k7/8/1K6/8/8/8/7Q/8 w - - 0 1", "kind": "mate1", "sol": ["h2h8"], "accept": ["h2h8"]},
+  {"id": "p14", "theme": "룩과 킹", "level": "입문", "cat": "메이트", "fen": "5k2/8/5K2/8/8/8/8/7R w - - 0 1", "kind": "mate1", "sol": ["h1h8"], "accept": ["h1h8"]},
+  {"id": "p16", "theme": "룩 끝내기", "level": "입문", "cat": "메이트", "fen": "3k4/8/3K4/8/8/8/8/R7 w - - 0 1", "kind": "mate1", "sol": ["a1a8"], "accept": ["a1a8"]},
+  {"id": "p18", "theme": "흑 룩 백랭크", "level": "입문", "cat": "메이트", "fen": "r5k1/8/8/8/8/8/5PPP/6K1 b - - 0 1", "kind": "mate1", "sol": ["a8a1"], "accept": ["a8a1"]},
+  {"id": "p19", "theme": "퀸 끝내기", "level": "입문", "cat": "메이트", "fen": "k7/2Q5/1K6/8/8/8/8/8 w - - 0 1", "kind": "mate1", "sol": ["c7b7"], "accept": ["c7b7", "c7a7", "c7c8", "c7d8"]},
+  {"id": "p02", "theme": "스머더드 메이트", "level": "초급", "cat": "메이트", "fen": "6rk/6pp/8/6N1/8/8/8/6K1 w - - 0 1", "kind": "mate1", "sol": ["g5f7"], "accept": ["g5f7"]},
+  {"id": "p03", "theme": "스콜라 메이트", "level": "초급", "cat": "메이트", "fen": "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4", "kind": "mate1", "sol": ["h5f7"], "accept": ["h5f7"]},
+  {"id": "p06", "theme": "아라비안 메이트", "level": "초급", "cat": "메이트", "fen": "7k/R7/5N2/8/8/8/8/K7 w - - 0 1", "kind": "mate1", "sol": ["a7h7"], "accept": ["a7h7"]},
+  {"id": "p07", "theme": "바보의 메이트 (흑)", "level": "초급", "cat": "메이트", "fen": "rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq g3 0 2", "kind": "mate1", "sol": ["d8h4"], "accept": ["d8h4"]},
+  {"id": "p08", "theme": "견장 메이트", "level": "초급", "cat": "메이트", "fen": "3rkr2/8/8/8/8/7Q/8/6K1 w - - 0 1", "kind": "mate1", "sol": ["h3e6"], "accept": ["h3e6"]},
+  {"id": "p12", "theme": "비숍과 퀸", "level": "초급", "cat": "메이트", "fen": "6k1/5p1p/6p1/8/8/8/1B3PPP/3Q2K1 w - - 0 1", "kind": "mate1", "sol": ["d1d8"], "accept": ["d1d8"]},
+  {"id": "p13", "theme": "흑의 백랭크", "level": "초급", "cat": "메이트", "fen": "4r1k1/5ppp/8/8/8/8/5PPP/6K1 b - - 0 1", "kind": "mate1", "sol": ["e8e1"], "accept": ["e8e1"]},
+  {"id": "t04", "theme": "디스커버드 체크", "level": "초급", "cat": "디스커버드", "fen": "3k4/pp6/8/8/1q6/8/PP1B4/3RK3 w - - 0 1", "kind": "tactic", "sol": ["d2b4"], "accept": ["d2b4", "d2c3"], "steps": 1, "target": 768, "gain": 900},
+  {"id": "p15", "theme": "퀸 백랭크", "level": "초급", "cat": "메이트", "fen": "6k1/5ppp/8/8/8/5Q2/5PPP/6K1 w - - 0 1", "kind": "mate1", "sol": ["f3a8"], "accept": ["f3a8"]},
+  {"id": "p17", "theme": "룩과 비숍", "level": "초급", "cat": "메이트", "fen": "6k1/5p1p/6pB/8/8/8/8/K2R4 w - - 0 1", "kind": "mate1", "sol": ["d1d8"], "accept": ["d1d8"]},
+  {"id": "p20", "theme": "잡으면서 메이트", "level": "초급", "cat": "메이트", "fen": "2r3k1/5ppp/8/8/8/8/2Q2PPP/2R3K1 w - - 0 1", "kind": "mate1", "sol": ["c2c8"], "accept": ["c2c8"]},
+  {"id": "t07", "theme": "퀸 포크", "level": "초급", "cat": "포크", "fen": "1k6/8/8/8/8/6r1/8/4Q2K w - - 0 1", "kind": "tactic", "sol": ["e1e5", "b8a8", "e5g3"], "accept": ["e1e5", "e1g3"], "steps": 2, "target": 739, "gain": 500},
+  {"id": "t11", "theme": "나이트 포크", "level": "초급", "cat": "포크", "fen": "2q1k3/8/8/8/4N3/8/8/4K3 w - - 0 1", "kind": "tactic", "sol": ["e4d6", "e8d7", "d6c8"], "accept": ["e4d6"], "steps": 2, "target": -150, "gain": 900},
+  {"id": "t01", "theme": "나이트 포크", "level": "중급", "cat": "포크", "fen": "r3k3/pp6/8/3N4/8/8/PP6/4K3 w - - 0 1", "kind": "tactic", "sol": ["d5c7", "e8d8", "c7a8"], "accept": ["d5c7"], "steps": 2, "target": 106, "gain": 500},
+  {"id": "t02", "theme": "스큐어", "level": "중급", "cat": "스큐어", "fen": "8/7p/8/3k3q/8/8/6PP/R5K1 w - - 0 1", "kind": "tactic", "sol": ["a1a5", "d5e4", "a5h5"], "accept": ["a1a5"], "steps": 2, "target": 542, "gain": 900},
+  {"id": "t03", "theme": "퀸 포크", "level": "중급", "cat": "포크", "fen": "r3k3/5pp1/8/8/8/8/2Q2PP1/4K3 w - - 0 1", "kind": "tactic", "sol": ["c2e4", "e8d8", "e4a8"], "accept": ["c2c6", "c2e4"], "steps": 2, "target": 757, "gain": 500},
+  {"id": "t05", "theme": "나이트 포크 (흑)", "level": "중급", "cat": "포크", "fen": "4k3/pp6/8/8/3n4/8/1P3P2/Q3K3 b - - 0 1", "kind": "tactic", "sol": ["d4c2", "e1d1", "c2a1"], "accept": ["d4c2"], "steps": 2, "target": 130, "gain": 900},
+  {"id": "t06", "theme": "비숍 스큐어 (흑)", "level": "중급", "cat": "스큐어", "fen": "4k3/pp6/8/8/8/5b2/2K2PP1/1Q6 b - - 0 1", "kind": "tactic", "sol": ["f3e4", "c2c3", "e4b1"], "accept": ["f3e4"], "steps": 2, "target": -122, "gain": 900},
+  {"id": "p09", "theme": "퀸 희생 스머더드", "level": "중급", "cat": "메이트", "fen": "5r1k/6pp/7N/8/8/8/Q7/6K1 w - - 0 1", "kind": "mate2", "sol": ["a2g8", "f8g8", "h6f7"], "accept": ["a2g8"]},
+  {"id": "p10", "theme": "룩 사다리", "level": "중급", "cat": "메이트", "fen": "7k/8/8/8/8/8/1R6/R5K1 w - - 0 1", "kind": "mate2", "sol": ["b2b7"], "accept": ["a1a7", "b2b7"]},
+  {"id": "p21", "theme": "퀸 희생 백랭크", "level": "중급", "cat": "메이트", "fen": "r5k1/5ppp/8/8/8/8/1Q3PPP/1R4K1 w - - 0 1", "kind": "mate2", "sol": ["b2b8", "a8b8", "b1b8"], "accept": ["b2b8"]},
+  {"id": "t08", "theme": "룩 핀", "level": "중급", "cat": "핀", "fen": "4k3/8/8/4q3/8/8/5K2/R7 w - - 0 1", "kind": "tactic", "sol": ["a1e1", "e5e1", "f2e1"], "accept": ["a1e1"], "steps": 2, "target": -150, "gain": 400},
+  {"id": "t09", "theme": "룩 스큐어", "level": "중급", "cat": "스큐어", "fen": "8/8/8/q3k3/8/8/8/6KR w - - 0 1", "kind": "tactic", "sol": ["h1h5", "e5d4", "h5a5"], "accept": ["h1h5"], "steps": 2, "target": 359, "gain": 900},
+  {"id": "t10", "theme": "디스커버드 체크", "level": "중급", "cat": "디스커버드", "fen": "8/1k1q4/8/8/8/3N4/8/3RK3 w - - 0 1", "kind": "tactic", "sol": ["d3c5", "b7c7", "d1d7"], "accept": ["d3c5"], "steps": 2, "target": 714, "gain": 900}
 ]</script>
 <script type="application/json" id="lessonData">[
   {"id": "rook", "type": "reach", "title": "룩", "fen": "8/8/4k3/8/3R4/8/8/1K6 w - - 0 1", "piece": "d4", "targets": ["d8", "h8", "h1"],
@@ -1082,7 +1103,7 @@ async function setMode(m) {
     await startLesson(next < 0 ? 0 : next);
   } else if (m === "puzzle") {
     mode = "puzzle";
-    const solved = puzzlesSolved(), next = PUZZLES.findIndex((q) => !solved[q.id]);
+    const next = nextPuzzle(-1, true);
     await startPuzzle(next < 0 ? 0 : next);
   } else {
     mode = "game"; myColor = pendingColor = gameColor || myColor;
@@ -1206,6 +1227,27 @@ let puzzle = null;          // {idx, k (user moves made), status: "play" | "wron
 const puzzlesSolved = () => { try { return JSON.parse(localStorage.getItem(PUZZLE_KEY) || "{}"); } catch { return {}; } };
 const PVAL = { p: 100, n: 300, b: 300, r: 500, q: 900, k: 0 };
 const materialFor = (c) => S.squares.reduce((m, p) => p ? m + (isWhite(p) === (c === "w") ? 1 : -1) * PVAL[p.toLowerCase()] : m, 0);
+const PFILTER_KEY = "chess.puzzleFilter";
+let pfilter = (() => { try { return JSON.parse(localStorage.getItem(PFILTER_KEY)) || { level: "", cat: "" }; } catch { return { level: "", cat: "" }; } })();
+const puzzleMatches = (q) => (!pfilter.level || q.level === pfilter.level) && (!pfilter.cat || q.cat === pfilter.cat);
+// next puzzle after idx inside the filter (unsolved first when `unsolved`), else -1
+function nextPuzzle(idx, unsolved) {
+  const solved = puzzlesSolved(), n = PUZZLES.length;
+  for (const want of unsolved ? [true, false] : [false])
+    for (let d = 1; d <= n; d++) { const k = (idx + d + n) % n, q = PUZZLES[k];
+      if (puzzleMatches(q) && (!want || !solved[q.id])) return k; }
+  return -1;
+}
+function setPuzzleFilter() {
+  pfilter = { level: $("puzzleLevel").value, cat: $("puzzleCat").value };
+  try { localStorage.setItem(PFILTER_KEY, JSON.stringify(pfilter)); } catch {}
+  if (!puzzle) return;
+  if (puzzleMatches(PUZZLES[puzzle.idx])) { render(); return; }
+  const k = nextPuzzle(-1, true);
+  if (k >= 0) startPuzzle(k); else { toast("조건에 맞는 퍼즐이 없어요"); render(); }
+}
+$("puzzleLevel").value = pfilter.level; $("puzzleCat").value = pfilter.cat;
+$("puzzleLevel").onchange = $("puzzleCat").onchange = setPuzzleFilter;
 const puzzleGoal = (q) => q.kind === "mate1" ? "1수 만에 체크메이트하세요" : q.kind === "mate2" ? "2수 만에 체크메이트하세요 (상대 응수 포함)"
   : "기물 이득을 보는 수를 찾으세요" + (q.steps > 1 ? ` (${q.steps}수)` : "");
 
@@ -1224,7 +1266,8 @@ function renderPuzzle() {
   if (!puzzle) return;
   const q = PUZZLES[puzzle.idx], solved = puzzlesSolved();
   $("puzzleTitle").textContent = `퍼즐 ${puzzle.idx + 1} · ${q.theme}`;
-  $("puzzleProgress").textContent = `푼 퍼즐 ${Object.keys(solved).length} / ${PUZZLES.length}`;
+  const inF = PUZZLES.filter(puzzleMatches);
+  $("puzzleProgress").textContent = `${q.level} · 푼 퍼즐 ${inF.filter((x) => solved[x.id]).length} / ${inF.length}`;
   const t = $("puzzleText");
   t.className = "puzzle-only lesson-text" + (puzzle.status === "solved" ? " done" : puzzle.status === "wrong" ? " fail" : "");
   t.textContent = puzzle.status === "solved" ? `정답이에요! 수순: ${S.sans.join(" ")}` + (puzzle.hints ? " (힌트 사용)" : "")
@@ -1239,7 +1282,8 @@ function renderPuzzle() {
   grid.querySelectorAll("button").forEach((b, k) => {
     const r = solved[PUZZLES[k].id];
     b.className = r ? (r.clean ? "solved" : "solved helped") : "";
-    b.setAttribute("aria-label", `퍼즐 ${k + 1}, ${PUZZLES[k].theme}${r ? (r.clean ? ", 풂" : ", 힌트로 풂") : ""}`);
+    b.hidden = !puzzleMatches(PUZZLES[k]);
+    b.setAttribute("aria-label", `퍼즐 ${k + 1}, ${PUZZLES[k].level}, ${PUZZLES[k].theme}${r ? (r.clean ? ", 풂" : ", 힌트로 풂") : ""}`);
     b.setAttribute("aria-current", k === puzzle.idx);
   });
 }
@@ -1310,7 +1354,7 @@ async function puzzleHint() {
   render();
 }
 $("puzzleRetry").onclick = () => puzzle && startPuzzle(puzzle.idx);
-$("puzzleNext").onclick = () => puzzle && startPuzzle((puzzle.idx + 1) % PUZZLES.length);
+$("puzzleNext").onclick = () => { if (!puzzle) return; const k = nextPuzzle(puzzle.idx, false); startPuzzle(k < 0 ? (puzzle.idx + 1) % PUZZLES.length : k); };
 $("puzzleHint").onclick = puzzleHint;
 
 // ---- hint ----
