@@ -669,6 +669,78 @@ def _static_move_analysis(board, moves, played):
     return best, best_score, played_score, None
 
 
+def _analysis_pv(board, first, depth, table, history_key):
+    """Follow exact table entries from a completed analysis iteration."""
+    line = [first]
+    pushed = 0
+    try:
+        while len(line) < min(depth, 4):
+            history_key += _zobrist(board.positions[-1])
+            board.push(line[-1])
+            pushed += 1
+            if not board.halfmove:
+                history_key = 0
+            key = (_zobrist(board.positions[-1]), board.halfmove, history_key)
+            entry = table.get(key)
+            if (entry is None or entry[0] != depth - len(line) or entry[2] != _EXACT or entry[3] is None
+                    or entry[3] not in board.legal_moves()):
+                break
+            line.append(entry[3])
+    finally:
+        for _ in range(pushed):
+            board.pop()
+    return line
+
+
+def _pv_san(board, line):
+    replay = Board(board.fen())
+    san = []
+    for move in line:
+        san.append(replay.san(move))
+        replay.push(move)
+    return san
+
+
+def _gain_reasons(board, line, score):
+    """Explain the played move and the projected material change in its line."""
+    replay = Board(board.fen())
+    white = board.turn == "w"
+    move = line[0]
+    piece = board.squares[move.frm].lower()
+    source = move.frm if white else move.frm ^ 56
+    develops = (piece == "n" and source in (1, 6)) or (piece == "b" and source in (2, 5))
+    castles = piece == "k" and abs(move.to - move.frm) == 2
+    center = (27, 28, 35, 36)
+    gain = 0
+    for ply, reply in enumerate(line):
+        victim = _victim(replay, reply)
+        material = _MATERIAL[victim.lower()] if victim is not None else 0
+        if reply.promo:
+            material += _MATERIAL[reply.promo] - _MATERIAL["p"]
+        gain += material if ply % 2 == 0 else -material
+        replay.push(reply)
+        if ply == 0:
+            check = replay.in_check()
+            controls_center = move.to in center or any(
+                _is_attacked(replay.squares, square, white) and not _is_attacked(board.squares, square, white)
+                for square in center
+            )
+
+    # A truncated line can stop before an obvious recapture.
+    target = line[-1].to
+    if gain > 0 and replay.turn != board.turn and _is_attacked(replay.squares, target, not white):
+        gain -= _MATERIAL[replay.squares[target].lower()]
+    tags = (
+        (gain > 0, "wins_material"),
+        (_MATE_THRESHOLD <= score < _MATE - 1, "threatens_mate"),
+        (check, "delivers_check"),
+        (develops, "develops"),
+        (castles, "castles"),
+        (controls_center, "controls_center"),
+    )
+    return [name for applies, name in tags if applies]
+
+
 def analyze_move(board: Board, move: Move, time_limit: float = 0.3) -> dict:
     """Compare a legal move to the best move at the same completed search depth."""
     deadline = monotonic() + time_limit
@@ -708,11 +780,17 @@ def analyze_move(board: Board, move: Move, time_limit: float = 0.3) -> dict:
         except _SearchTimeout:
             break
         analysis = best, best_score, played_score, reply_victim
+        pv = _analysis_pv(board, best, depth, table, history_key)
+        if best == move:
+            played_pv = pv
+        elif best_score - played_score <= 50:
+            played_pv = _analysis_pv(board, move, depth, table, history_key)
         if len(moves) == 1 or (abs(best_score) >= _MATE_THRESHOLD and abs(played_score) >= _MATE_THRESHOLD):
             break
 
     if analysis is None:
         analysis = _static_move_analysis(board, moves, move)
+        pv, played_pv = [analysis[0]], [move]
     best, best_score, played_score, reply_victim = analysis
     loss = max(0, best_score - played_score)
     label = next((name for limit, name in _LOSS_LABELS if loss <= limit), "blunder")
@@ -727,14 +805,18 @@ def analyze_move(board: Board, move: Move, time_limit: float = 0.3) -> dict:
         reasons.append("misses_capture")
 
     sign = 1 if board.turn == "w" else -1
+    pv_san = _pv_san(board, pv)
     return {
         "best": str(best),
-        "best_san": board.san(best),
+        "best_san": pv_san[0],
         "eval_before": sign * best_score,
         "eval_after": sign * played_score,
         "loss": loss,
         "label": label,
         "reasons": reasons,
+        "pv": [str(move) for move in pv],
+        "pv_san": pv_san,
+        "gain_reasons": _gain_reasons(board, played_pv, played_score) if label in ("best", "good") else [],
     }
 
 
@@ -804,11 +886,14 @@ if __name__ == "__main__":
         report = analyze_move(position, Move.from_uci(uci))
         assert report["label"] == "blunder" and reason in report["reasons"], report
         assert report["best_san"] == position.san(Move.from_uci(report["best"]))
+        assert report["pv"][0] == report["best"] and report["pv_san"][0] == report["best_san"]
+        assert 1 <= len(report["pv"]) == len(report["pv_san"]) <= 4 and not report["gain_reasons"]
         sign = 1 if position.turn == "w" else -1
         assert report["loss"] == sign * (report["eval_before"] - report["eval_after"]) > 250
         assert (position.fen(), position.history, position.positions) == snapshot
 
     mating_move = analyze_move(blunders[2][0], Move.from_uci("e7g7"))
     assert mating_move["loss"] == 0 and mating_move["label"] == "best" and not mating_move["reasons"]
+    assert mating_move["pv_san"] == ["Qg7#"] and "delivers_check" in mating_move["gain_reasons"]
 
     print("Self-test passed.")
