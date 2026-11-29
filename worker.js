@@ -198,6 +198,23 @@ def frame(n):
         "captured": b.captured_pieces(),
     })
 
+def pv_frames(n, ucis_json):
+    # Positions along an engine line (UCI list) starting after the first n game moves.
+    # Stops at the first move that is not legal there; the live board is never touched.
+    b = Board(start_fen) if start_fen else Board()
+    for m in played[:max(0, n)]:
+        b.push(m, _record=False)
+    out = []
+    for u in json.loads(ucis_json):
+        m = next((x for x in b.legal_moves() if str(x) == u), None)
+        if m is None:
+            break
+        san = b.san(m)
+        b.push(m, _record=False)
+        out.append({"squares": b.squares, "turn": b.turn, "check": b.in_check(), "last": u,
+                    "captured": b.captured_pieces(), "san": san})
+    return json.dumps(out)
+
 def pgn(white, black):
     moves = []
     num, black_first = start
@@ -240,6 +257,7 @@ onmessage = async ({ data }) => {
     else if (data.cmd === "ai") out = { state: call(`ai(${data.depth | 0}, ${+data.time || 0}, ${data.skill | 0})`) };
     else if (data.cmd === "undo") out = { state: call(`undo(${data.n | 0})`) };
     else if (data.cmd === "frame") out = { frame: call(`frame(${data.n | 0})`) };
+    else if (data.cmd === "pvframes") out = { frames: call(`pv_frames(${data.n | 0}, ${JSON.stringify(JSON.stringify(data.pv || []))})`) };
     else if (data.cmd === "pgnload") out = { state: call(`load_pgn(${q(data.text)})`) };
     else if (data.cmd === "restore") out = { state: call(`restore(${data.fen ? q(data.fen) : "None"}, ${q(data.moves)})`) };
     else if (data.cmd === "hint") out = { hint: call(`hint(${+data.time || 0.5})`) };
