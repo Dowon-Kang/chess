@@ -107,6 +107,24 @@
     border-radius: 4px; z-index: 5; font-size: 16px; text-align: center; padding: 20px;
   }
   .overlay .big { font-size: 26px; font-weight: 700; }
+  /* moving piece during the move animation (lives in .board-wrap, above the squares) */
+  .anim { position: absolute; z-index: 4; pointer-events: none; display: flex; align-items: center;
+    justify-content: center; line-height: 1; font-size: calc(var(--size) * .1); will-change: transform; }
+  .anim.w { color: #fff; text-shadow: 0 0 2px #000, 0 0 2px #000, 0 1px 3px #000; }
+  .anim.b { color: #111; text-shadow: 0 0 1px #fff; }
+  /* game result banner, over the top of the board without hiding the final position */
+  .banner { position: absolute; left: 50%; top: 12%; transform: translateX(-50%); z-index: 6;
+    width: min(88%, 380px); background: rgba(30,31,34,.96); border-radius: 10px; padding: 16px 18px 14px;
+    box-shadow: 0 10px 40px rgba(0,0,0,.55); text-align: center; border-top: 4px solid var(--muted); }
+  .banner.win { border-top-color: var(--accent); } .banner.loss { border-top-color: #d9534f; }
+  .banner .icon { font-size: 34px; line-height: 1; }
+  .banner .title { font-size: 22px; font-weight: 700; margin-top: 4px; }
+  .banner .reason { font-size: 14px; color: var(--muted); margin-top: 4px; line-height: 1.4; }
+  .banner .score { font-family: ui-monospace, Consolas, monospace; font-size: 15px; margin-top: 6px; }
+  .banner .seg { margin-top: 12px; }
+  .banner.pop { animation: pop .18s ease-out; }
+  @keyframes pop { from { opacity: 0; transform: translateX(-50%) scale(.92); } }
+  .toggle.off { opacity: .55; }
   .spinner { width: 34px; height: 34px; border: 4px solid #555; border-top-color: var(--accent);
     border-radius: 50%; animation: spin 1s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
@@ -150,6 +168,7 @@
     <div class="bar"><div class="captured" id="capTop"></div><div class="think" id="think" aria-live="polite"></div></div>
     <div class="board-wrap">
       <div class="board" id="board"></div>
+      <div class="banner" id="banner" hidden></div>
       <div class="overlay" id="overlay"><div class="spinner"></div><div>엔진 불러오는 중…<br><small>(첫 실행은 10초 정도 걸릴 수 있어요)</small></div></div>
     </div>
     <div class="bar"><div class="captured" id="capBottom"></div></div>
@@ -173,6 +192,10 @@
       <button class="primary" id="newBtn">새 게임</button>
       <button id="undoBtn">무르기</button>
       <button id="flipBtn" title="보드 뒤집기">⇅</button>
+    </div>
+    <div class="seg">
+      <button id="animBtn" class="toggle" title="기물 이동 애니메이션">🎞 애니메이션</button>
+      <button id="soundBtn" class="toggle" title="효과음">🔊 소리</button>
     </div>
     <div>
       <label>기보 <small>(수를 누르면 그 국면을 볼 수 있어요)</small></label>
@@ -215,6 +238,19 @@ let busy = 0;               // engine requests in flight; the board is locked wh
 let restartPending = false; // new game requested while the AI was thinking
 let promoResolve = null;    // pending promotion dialog
 let gameOverShown = false;  // show the game-over panel once per finished game
+
+// ---- settings (kept in localStorage) ----
+const ANIM_MS = 150;
+const store = { get: (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : v === "1"; } catch { return d; } },
+                set: (k, v) => { try { localStorage.setItem(k, v ? "1" : "0"); } catch {} } };
+const prefersReduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let animOn = store.get("chess.anim", !prefersReduced);
+let soundOn = store.get("chess.sound", true);
+// what the last render showed, to detect "one move forward" for animation and sound
+let shown = { game: -1, ply: -1, livePly: -1, captured: 0, over: false };  // game -1: nothing drawn yet
+const animating = {};       // square -> time its slide ends; keeps the real piece hidden until then
+let gameNo = 0;             // bumped on new game / FEN load so moves never animate across games
+let skipAnim = false;       // the next move was dropped by drag-and-drop: already in place
 
 // ---- worker RPC ----
 const worker = new Worker("worker.js");
@@ -268,6 +304,7 @@ function render() {
         const s = document.createElement("span");
         s.className = "pc " + (isWhite(p) ? "w" : "b");
         s.textContent = GLYPH[p]; d.appendChild(s);
+        if ((animating[i] || 0) > performance.now()) s.style.visibility = "hidden";
       }
       if (col === 0) d.insertAdjacentHTML("beforeend", `<span class="coord r">${rank + 1}</span>`);
       if (row === 7) d.insertAdjacentHTML("beforeend", `<span class="coord f">${FILES[file]}</span>`);
@@ -279,7 +316,96 @@ function render() {
   const at = live ? S.sans.length : viewPly;
   $("navFirst").disabled = $("navPrev").disabled = at === 0;
   $("navNext").disabled = $("navLast").disabled = live;
+  afterRender(live, B);
+  if (!S.over) hideBanner();
   if (S.over && !thinking && !gameOverShown) { gameOverShown = true; showGameOver(); }
+}
+
+// Animate and play sounds when the drawn position moved exactly one move forward.
+function afterRender(live, B) {
+  const ply = live ? S.sans.length : viewPly;
+  const sameGame = shown.game === gameNo;
+  if (sameGame && ply === shown.ply + 1 && B.last) {
+    if (skipAnim) skipAnim = false; else animateMove(B);
+  } else if (ply !== shown.ply) skipAnim = false;
+  if (live && sameGame && S.sans.length === shown.livePly + 1) {
+    if (S.over && !shown.over) playSound(S.outcome.includes("checkmate") ? (S.outcome.startsWith(myColor === "w" ? "White" : "Black") ? "win" : "loss") : "draw");
+    else if (S.check) playSound("check");
+    else if (S.captured.length > shown.captured) playSound("capture");
+    else playSound("move");
+  }
+  shown = { game: gameNo, ply, livePly: S.sans.length, captured: S.captured.length, over: S.over };
+}
+
+// Slide the piece (and the rook when castling) from its old square to its new one.
+function animateMove(B) {
+  if (!animOn) return;
+  const from = sqIdx(B.last.slice(0, 2)), to = sqIdx(B.last.slice(2, 4));
+  const moves = [[from, to]];
+  const piece = B.squares[to];
+  if (piece && piece.toLowerCase() === "k" && Math.abs(to - from) === 2) {
+    const rank = Math.floor(to / 8) * 8;
+    moves.push(to > from ? [rank + 7, rank + 5] : [rank, rank + 3]);
+  }
+  const wrap = boardEl.parentElement, base = wrap.getBoundingClientRect();
+  for (const [a, b] of moves) {
+    const target = squareEl(b), pc = target && target.querySelector(".pc");
+    if (!pc) continue;
+    const ra = squareEl(a).getBoundingClientRect(), rb = target.getBoundingClientRect();
+    const ghost = document.createElement("div");
+    ghost.className = "anim " + (pc.classList.contains("w") ? "w" : "b");
+    ghost.textContent = pc.textContent;
+    Object.assign(ghost.style, { left: rb.left - base.left + "px", top: rb.top - base.top + "px",
+      width: rb.width + "px", height: rb.height + "px",
+      transform: `translate(${ra.left - rb.left}px, ${ra.top - rb.top}px)` });
+    pc.style.visibility = "hidden";
+    animating[b] = performance.now() + ANIM_MS + 120;
+    wrap.appendChild(ghost);
+    ghost.getBoundingClientRect();                     // commit the start position
+    ghost.style.transition = `transform ${ANIM_MS}ms ease-out`;
+    ghost.style.transform = "translate(0, 0)";
+    const done = () => {                               // show the real piece, even if the board was redrawn
+      if (!ghost.isConnected) return;
+      ghost.remove(); delete animating[b];
+      const cur = squareEl(b) && squareEl(b).querySelector(".pc");
+      if (cur) cur.style.visibility = "";
+    };
+    ghost.addEventListener("transitionend", done, { once: true });
+    setTimeout(done, ANIM_MS + 100);                   // in case transitionend never fires
+  }
+}
+
+// ---- sound: short synthesized effects, no audio files ----
+let audio = null;
+const soundLog = [];        // for tests
+function tone(ctx, t, { freq, type = "sine", dur = .08, vol = .18, to = null }) {
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t);
+  if (to) o.frequency.exponentialRampToValueAtTime(to, t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+  o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + dur + .02);
+}
+function noise(ctx, t, { dur = .06, vol = .25, cutoff = 2500 }) {
+  const n = Math.floor(ctx.sampleRate * dur), buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n) ** 2;
+  const src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+  f.type = "lowpass"; f.frequency.value = cutoff; g.gain.value = vol;
+  src.buffer = buf; src.connect(f).connect(g).connect(ctx.destination); src.start(t);
+}
+function playSound(kind) {
+  soundLog.push(kind);
+  if (!soundOn) return;
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === "suspended") audio.resume();
+    const t = audio.currentTime + .01;
+    if (kind === "move") { noise(audio, t, { dur: .04, vol: .35, cutoff: 3000 }); tone(audio, t, { freq: 420, type: "triangle", dur: .06, vol: .12 }); }
+    else if (kind === "capture") { noise(audio, t, { dur: .09, vol: .5, cutoff: 1400 }); tone(audio, t, { freq: 240, to: 140, dur: .12, vol: .2 }); }
+    else if (kind === "check") { tone(audio, t, { freq: 880, type: "square", dur: .09, vol: .07 }); tone(audio, t + .1, { freq: 1175, type: "square", dur: .12, vol: .07 }); }
+    else if (kind === "win") [523, 659, 784, 1047].forEach((f, i) => tone(audio, t + i * .09, { freq: f, type: "triangle", dur: .25, vol: .12 }));
+    else if (kind === "loss") [392, 330, 262].forEach((f, i) => tone(audio, t + i * .12, { freq: f, type: "triangle", dur: .3, vol: .12 }));
+    else if (kind === "draw") [440, 440].forEach((f, i) => tone(audio, t + i * .15, { freq: f, type: "triangle", dur: .2, vol: .1 }));
+  } catch { /* no audio support: stay silent */ }
 }
 
 function outcomeKo() {
@@ -347,16 +473,34 @@ function renderCaptured() {
   $("capTop").innerHTML = takenBy(bottom === "w" ? "b" : "w");
 }
 
-function showGameOver() {
-  overlay.innerHTML = `<div class="big">${outcomeKo()}</div><div>${S.result}</div>`;
-  const row = document.createElement("div"); row.className = "seg";
-  const again = document.createElement("button"); again.className = "primary"; again.textContent = "새 게임";
-  again.onclick = () => { overlay.style.display = "none"; newGame(); };
-  const view = document.createElement("button"); view.textContent = "보드 보기";
-  view.onclick = () => { overlay.style.display = "none"; };
-  row.append(again, view); overlay.appendChild(row);
-  overlay.style.display = "flex";
+// Result, reason and score for the finished game.
+function resultInfo() {
+  const o = S.outcome, colorKo = (c) => (c === "w" ? "백" : "흑");
+  if (o.endsWith("checkmate")) {
+    const winner = o.startsWith("White") ? "w" : "b", won = winner === myColor;
+    return { kind: won ? "win" : "loss", icon: won ? "🏆" : "♚", title: won ? "승리! 체크메이트" : "패배 · 체크메이트",
+      reason: `${colorKo(winner)}이 체크메이트로 이겼어요` + (won ? "" : ` (AI: ${S.sans[S.sans.length - 1]})`) };
+  }
+  const draws = {
+    "Draw by stalemate": ["스테일메이트", `${colorKo(S.turn)}은 체크가 아니지만 둘 수 있는 수가 없어요`],
+    "Draw by insufficient material": ["무승부 · 기물 부족", "어느 쪽도 체크메이트할 기물이 남지 않았어요"],
+    "Draw by threefold repetition": ["무승부 · 3회 동형 반복", "같은 국면이 세 번 나왔어요"],
+    "Draw by 50-move rule": ["무승부 · 50수 규칙", "50수 동안 폰 이동이나 잡기가 없었어요"],
+  }[o] || ["무승부", o];
+  return { kind: "draw", icon: "½", title: draws[0], reason: draws[1] };
 }
+
+function showGameOver() {
+  const r = resultInfo(), b = $("banner");
+  b.className = `banner ${r.kind} pop`;
+  b.innerHTML = `<div class="icon">${r.icon}</div><div class="title">${r.title}</div>` +
+    `<div class="reason">${r.reason}</div><div class="score">${S.result}</div>` +
+    `<div class="seg"><button class="primary" data-act="new">새 게임</button><button data-act="close">닫기</button></div>`;
+  b.querySelector('[data-act="new"]').onclick = () => { hideBanner(); newGame(); };
+  b.querySelector('[data-act="close"]').onclick = hideBanner;
+  b.hidden = false;
+}
+function hideBanner() { $("banner").hidden = true; }
 
 function toast(msg) {
   const t = $("toast"); t.textContent = msg; t.classList.add("show");
@@ -391,6 +535,7 @@ boardEl.addEventListener("pointerdown", (e) => {
   const i = +sq.dataset.i;
   if (!isMine(S.squares[i])) { clickSquare(i); return; }
   e.preventDefault();
+  skipAnim = false;
   const wasSelected = selected === i;
   if (!wasSelected) { selected = i; render(); }
   const el = squareEl(i).querySelector(".pc");
@@ -430,7 +575,9 @@ window.addEventListener("pointerup", async (e) => {
     return;
   }
   const over = document.elementFromPoint(e.clientX, e.clientY)?.closest(".sq");
-  if (!(over && await tryMove(d.from, +over.dataset.i))) render();
+  const to = over ? +over.dataset.i : -1;
+  if (to >= 0 && movesBetween(d.from, to).length) skipAnim = true;
+  if (!(over && await tryMove(d.from, to))) { skipAnim = false; render(); }
 });
 
 function askPromotion(cands) {
@@ -496,7 +643,7 @@ async function newGame() {
   cancelPromotion();
   if (thinking || busy) { restartPending = true; statusEl.textContent = "AI 수가 끝나면 새 게임을 시작해요…"; return; }
   myColor = pendingColor; selected = null; gameOverShown = false; overlay.style.display = "none";
-  clearThink(); resetReplay();
+  clearThink(); resetReplay(); gameNo++;
   S = (await call({ cmd: "new" })).state; render();
   await maybeAI();
 }
@@ -511,7 +658,7 @@ async function loadFenFromUrl() {
   if (flushRestart()) return;
   myColor = pendingColor = S.turn;
   document.querySelectorAll("#colorSeg button").forEach((b) => b.classList.toggle("on", b.dataset.c === myColor));
-  selected = null; gameOverShown = false; resetReplay(); render(); clearThink();
+  selected = null; gameOverShown = false; resetReplay(); gameNo++; render(); clearThink();
 }
 
 async function undo() {
@@ -527,6 +674,17 @@ async function undo() {
 
 // ---- replay ----
 function resetReplay() { viewPly = null; viewFrame = null; frameCache = {}; frameToken++; }
+
+// ---- settings buttons ----
+function renderToggles() {
+  $("animBtn").classList.toggle("off", !animOn); $("animBtn").setAttribute("aria-pressed", animOn);
+  $("soundBtn").classList.toggle("off", !soundOn); $("soundBtn").setAttribute("aria-pressed", soundOn);
+  $("soundBtn").textContent = soundOn ? "🔊 소리" : "🔇 소리 끔";
+  $("animBtn").textContent = animOn ? "🎞 애니메이션" : "🎞 애니메이션 끔";
+}
+$("animBtn").onclick = () => { animOn = !animOn; store.set("chess.anim", animOn); renderToggles(); };
+$("soundBtn").onclick = () => { soundOn = !soundOn; store.set("chess.sound", soundOn); renderToggles(); };
+renderToggles();
 
 async function goPly(n) {
   if (!S) return;
