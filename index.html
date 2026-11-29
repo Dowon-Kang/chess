@@ -18,6 +18,7 @@
     --btn: #3a3c42; --btn-hover: #474a51; --well: #232428; --well-hover: #303237;
     --track: #555; --scrim: rgba(20, 20, 22, .85); --toast-bg: #111; --toast-fg: #fff;
     --err: #ff8a80; --loss: #d9534f; --shadow: rgba(0, 0, 0, .4); --focus: #8ab4f8;
+    --nag-inacc: #b8900a; --nag-mistake: #d9731f;          /* move-list ?! and ? (4.5:1 on the move list) */
     /* Board fits the width (portrait) and the height (landscape); 104px = bars above/below + padding. */
     --size: min(92vw, 560px, calc(100vh - 104px - var(--banner-h)));
     --size: min(92vw, 560px, calc(100dvh - 104px - var(--banner-h)));
@@ -30,6 +31,7 @@
       --accent: #3b7520; --btn: #e9eaed; --btn-hover: #dcdde1; --well: #f4f4f6; --well-hover: #e9eaed;
       --track: #ccc; --scrim: rgba(244, 244, 241, .9); --toast-bg: #1f2023; --toast-fg: #fff;
       --err: #c62828; --loss: #c62828; --shadow: rgba(0, 0, 0, .15); --focus: #1a73e8;
+      --nag-inacc: #7a5c00; --nag-mistake: #a34700;
     }
   }
   * { box-sizing: border-box; }
@@ -173,7 +175,24 @@
   .modal textarea { width: 100%; height: 180px; resize: vertical; background: var(--well); color: var(--text);
     border: 1px solid var(--btn-hover); border-radius: 6px; padding: 8px; font: 13px/1.4 ui-monospace, Consolas, monospace; }
   .modal .err { color: var(--err); font-size: 13px; min-height: 18px; }
-  .toggle.off { opacity: .55; }
+  /* 'off' toggles: outlined instead of faded (opacity dropped the text below 4.5:1) */
+  .toggle.off { background: transparent; box-shadow: inset 0 0 0 1px var(--btn-hover); }
+  /* learning mode: coach card + annotated move list */
+  .coach { border-radius: 8px; background: var(--well); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px;
+    border-left: 4px solid var(--muted); font-size: 14px; line-height: 1.45; }
+  .coach[hidden] { display: none; }
+  .coach .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .badge { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; color: #fff; white-space: nowrap; }
+  .lb-best { background: #2e7d32; } .lb-good { background: #4a7a26; } .lb-inaccuracy { background: #8a6d00; }
+  .lb-mistake { background: #b45309; } .lb-blunder { background: #c62828; } .lb-wait { background: #5f6368; }
+  .coach.lb-best, .coach.lb-good { border-left-color: #4a7a26; } .coach.lb-inaccuracy { border-left-color: #b8900a; }
+  .coach.lb-mistake { border-left-color: #d9731f; } .coach.lb-blunder { border-left-color: #d9534f; }
+  .coach .why { margin: 0; padding-left: 18px; color: var(--text); }
+  .coach .eval { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .coach button { padding: 6px 10px; font-size: 13px; }
+  .moves .nag { font-weight: 700; margin-left: 1px; }
+  .moves .nag-inaccuracy { color: var(--nag-inacc); } .moves .nag-mistake { color: var(--nag-mistake); } .moves .nag-blunder { color: var(--err); }
+  .moves .nag-best { color: var(--accent); }
   /* modes: game / lesson */
   .tabs button { font-weight: 600; }
   :root:not(.mode-game) .game-only, :root:not(.mode-lesson) .lesson-only,
@@ -261,6 +280,7 @@
       <button data-m="game" class="on" aria-pressed="true">♟ 대국</button><button data-m="lesson" aria-pressed="false">📘 레슨</button><button data-m="puzzle" aria-pressed="false">🧩 퍼즐</button>
     </div>
     <div class="status" id="status">준비 중</div>
+    <div class="coach game-only" id="coach" aria-live="polite" hidden></div>
     <div class="lesson-only" id="lessonPanel">
       <div class="lesson-head"><b id="lessonTitle"></b><span class="lesson-progress" id="lessonProgress"></span></div>
     </div>
@@ -304,6 +324,7 @@
     <div class="seg">
       <button id="animBtn" class="toggle" title="기물 이동 애니메이션">🎞 애니메이션</button>
       <button id="soundBtn" class="toggle" title="효과음">🔊 소리</button>
+      <button id="learnBtn" class="toggle game-only" title="내가 둔 수를 엔진이 평가해요">🎓 학습</button>
     </div>
     <div class="game-only">
       <label>기보 <small>(수를 누르면 그 국면을 볼 수 있어요)</small></label>
@@ -430,7 +451,7 @@ let skipAnim = false;       // the next move was dropped by drag-and-drop: alrea
 
 // ---- worker RPC ----
 // Bump on every release that changes worker.js, so browsers never pair a new page with a cached old worker.
-const WORKER_VERSION = "2026-11-29.3";
+const WORKER_VERSION = "2026-11-29.4";
 const worker = new Worker("worker.js?v=" + WORKER_VERSION);
 let nextId = 0; const waiting = {};
 function call(msg) {
@@ -520,9 +541,12 @@ function render() {
   const at = live ? S.sans.length : viewPly;
   $("navFirst").disabled = $("navPrev").disabled = at === 0;
   $("navNext").disabled = $("navLast").disabled = live;
-  drawArrow(showHint && hintSqs.length === 2 ? hintSqs : null);
+  const better = !live && betterArrow && viewPly === betterArrow.ply ? [sqIdx(betterArrow.uci.slice(0, 2)), sqIdx(betterArrow.uci.slice(2, 4))] : null;
+  drawArrow(showHint && hintSqs.length === 2 ? hintSqs : better);
+  if (analyses.length > S.sans.length) analyses.length = S.sans.length;   // undo / new game drop stale judgements
   $("hintBtn").disabled = hintBusy || !canMove() || (cur && cur.type === "reach");
   saveGame();
+  renderCoach();
   afterRender(live, B);
   if (!S.over) hideBanner();
   if (mode === "lesson") { hideBanner(); renderLesson(); }
@@ -539,6 +563,7 @@ function afterRender(live, B) {
   } else if (ply !== shown.ply) skipAnim = false;
   if (live && sameGame && S.sans.length === shown.livePly + 1) {
     const mover = S.turn === myColor ? "AI" : "나";
+    if (mover === "나" && learnOn && analyses[S.sans.length - 1]) setTimeout(announceCoach, 400);
     announce(`${mover}: ${moveLabel(S.sans.length - 1)}` + (S.over ? `. ${outcomeKo()}` : S.check ? ". 체크" : ""));
     if (S.over && !shown.over) playSound(S.outcome.includes("checkmate") ? (S.outcome.startsWith(myColor === "w" ? "White" : "Black") ? "win" : "loss") : "draw");
     else if (S.check) playSound("check");
@@ -676,7 +701,9 @@ function renderMoves() {
       if (seq[k] === null) return "<span>…</span>";
       const ply = k - off + 1;                                // position after this move
       const cls = viewPly !== null ? (ply === viewPly ? "viewing" : "") : (k === n - 1 ? "cur" : "");
-      return `<span data-ply="${ply}"${cls ? ` class="${cls}"` : ""}${cls === "viewing" ? ' aria-current="true"' : ""}>${seq[k]}</span>`;
+      const a = analyses[k - off], nag = a ? NAG[a.label] : "";
+      const nagHtml = nag ? `<span class="nag nag-${a.label}" title="${LABEL_KO[a.label]}">${nag}</span>` : "";
+      return `<span data-ply="${ply}"${cls ? ` class="${cls}"` : ""}${cls === "viewing" ? ' aria-current="true"' : ""}${a ? ` aria-label="${seq[k]}, ${LABEL_KO[a.label]}"` : ""}>${seq[k]}${nagHtml}</span>`;
     };
     el.insertAdjacentHTML("beforeend", `<span class="n">${S.startMove + i / 2}.</span>${cell(i)}${cell(i + 1)}`);
   }
@@ -907,6 +934,14 @@ function flushRestart() {
 }
 
 async function playMove(uci) {
+  if (mode === "game" && learnOn && S.over) return;
+  if (mode === "game" && learnOn) {
+    const k = S.sans.length;
+    showCoachPending(k);
+    let a = null;
+    try { a = (await call({ cmd: "analyze", uci, time: 0.3 })).analysis; } catch { /* analysis is optional */ }
+    if (a) { analyses[k] = a; coachPly = k; } else $("coach").hidden = true;
+  }
   S = (await call({ cmd: "play", uci })).state; render();
   if (mode === "lesson") { await lessonAfterMove(uci); return; }
   if (mode === "puzzle") { await puzzleAfterMove(uci); return; }
@@ -947,6 +982,7 @@ async function newGame() {
   cancelPromotion();
   if (thinking || busy) { restartPending = true; statusEl.textContent = "AI 수가 끝나면 새 게임을 시작해요…"; return; }
   myColor = pendingColor; selected = null; gameOverShown = false; overlay.style.display = "none";
+  analyses = []; coachPly = -1; betterArrow = null;
   clearThink(); resetReplay(); gameNo++;
   S = (await call({ cmd: "new" })).state; render();
   await maybeAI();
@@ -1235,7 +1271,7 @@ function saveGame() {
   if (!restoreDone || !S || mode !== "game") return;   // lessons never overwrite the saved game
   try {
     if (!S.moves.length && !S.startFen) { localStorage.removeItem(SAVE_KEY); return; }
-    localStorage.setItem(SAVE_KEY, JSON.stringify({ v: 1, startFen: S.startFen, moves: S.moves, myColor, flipped, timeLimit }));
+    localStorage.setItem(SAVE_KEY, JSON.stringify({ v: 1, startFen: S.startFen, moves: S.moves, myColor, flipped, timeLimit, analyses }));
   } catch { /* storage full or disabled: play on without saving */ }
 }
 function syncControls() {
@@ -1258,6 +1294,8 @@ async function restoreSaved() {
   myColor = pendingColor = data.myColor === "b" ? "b" : "w";
   flipped = !!data.flipped;
   if ([0.3, 1, 3].includes(data.timeLimit)) timeLimit = data.timeLimit;
+  analyses = Array.isArray(data.analyses) ? data.analyses.slice(0, S.sans.length) : [];
+  coachPly = -1;
   syncControls();
   selected = null; gameOverShown = false; resetReplay(); gameNo++;
   toast(`이어서 둡니다 (${S.sans.length}수)`);
@@ -1276,14 +1314,75 @@ async function startup() {
 function resetReplay() { viewPly = null; viewFrame = null; frameCache = {}; frameToken++; }
 
 // ---- settings buttons ----
+// ---- learning mode (analyze_move) ----
+const LABEL_KO = { best: "최선", good: "좋음", inaccuracy: "부정확", mistake: "실수", blunder: "블런더" };
+const NAG = { best: "!", good: "", inaccuracy: "?!", mistake: "?", blunder: "??" };
+const REASON_KO = {
+  hangs_piece: "기물을 지키지 않아 상대가 공짜로 잡을 수 있어요",
+  misses_mate: "체크메이트로 끝낼 수 있는 수가 있었어요",
+  allows_mate: "상대에게 체크메이트할 기회를 줬어요",
+  misses_capture: "더 이득인 잡기가 있었어요",
+};
+const MATE = 90000;           // |eval| above this encodes a forced mate: show words, not numbers
+let learnOn = store.get("chess.learn", false);
+let analyses = [];            // analyses[k] = analyze_move result for the k-th move (your moves only)
+let coachPly = -1;            // which move the coach card describes
+let betterArrow = null;       // {ply, uci}: arrow shown in the replay of the position before that move
+
+function showCoachPending(k) {
+  const c = $("coach"); c.hidden = false; c.className = "coach game-only";
+  c.innerHTML = `<div class="row"><span class="badge lb-wait">분석 중…</span><span>${moveLabelAt(k)}</span></div>`;
+}
+function moveLabelAt(k) {
+  const pos = k + (S.blackFirst ? 1 : 0);
+  return `${S.startMove + Math.floor(pos / 2)}${pos % 2 ? "..." : "."}`;
+}
+const pawns = (cp) => (cp >= 0 ? "+" : "−") + (Math.abs(cp) / 100).toFixed(1);
+
+function renderCoach() {
+  const c = $("coach");
+  if (coachPly >= S.sans.length || !analyses[coachPly]) {      // after undo: fall back to the latest judgement left
+    coachPly = -1;
+    for (let k = Math.min(analyses.length, S.sans.length) - 1; k >= 0; k--) if (analyses[k]) { coachPly = k; break; }
+  }
+  const a = analyses[coachPly];
+  if (!learnOn || mode !== "game" || !a || coachPly >= S.sans.length) { if (!c.querySelector(".lb-wait") || !learnOn) c.hidden = true; return; }
+  const played = S.sans[coachPly], mover = (coachPly + (S.blackFirst ? 1 : 0)) % 2 === 0 ? "w" : "b";
+  const sign = mover === "w" ? 1 : -1;
+  const mateInvolved = Math.abs(a.eval_before) >= MATE || Math.abs(a.eval_after) >= MATE ||
+    (a.reasons || []).some((r) => r === "misses_mate" || r === "allows_mate");
+  const reasons = (a.reasons || []).map((r) => REASON_KO[r] || "전술적으로 손해가 있는 수예요");
+  let evalLine = "";
+  if (!mateInvolved && a.label !== "best")
+    evalLine = `<span class="eval">내 기준 평가 ${pawns(a.eval_before * sign)} → ${pawns(a.eval_after * sign)} (손실 ${(a.loss / 100).toFixed(1)})</span>`;
+  else if (mateInvolved && a.label !== "best")
+    evalLine = `<span class="eval">${(a.reasons || []).includes("allows_mate") ? "메이트 허용" : (a.reasons || []).includes("misses_mate") ? "메이트 놓침" : "메이트 관련"}</span>`;
+  const better = a.label === "best" || a.best_san === played ? "" :
+    `<div class="row"><span>더 나은 수: <b>${a.best_san}</b></span><button data-act="show">보드에서 보기</button></div>`;
+  c.className = `coach game-only lb-${a.label}`; c.hidden = false;
+  c.innerHTML = `<div class="row"><span class="badge lb-${a.label}">${LABEL_KO[a.label]}</span><span>${moveLabelAt(coachPly)} <b>${played}</b></span>${evalLine}</div>` +
+    (reasons.length ? `<ul class="why">${reasons.map((r) => `<li>${r}</li>`).join("")}</ul>` : "") + better;
+  const btn = c.querySelector('[data-act="show"]');
+  if (btn) btn.onclick = () => { betterArrow = { ply: coachPly, uci: a.best }; goPly(coachPly); };
+}
+function announceCoach() {
+  const a = analyses[coachPly]; if (!a) return;
+  const mate = (a.reasons || []).includes("allows_mate") ? " 메이트를 허용했어요." : (a.reasons || []).includes("misses_mate") ? " 메이트를 놓쳤어요." : "";
+  announce(`${S.sans[coachPly]}: ${LABEL_KO[a.label]}.${mate}` + (a.label === "best" || a.best_san === S.sans[coachPly] ? "" : ` 더 나은 수는 ${a.best_san}.`));
+}
+
 function renderToggles() {
   $("animBtn").classList.toggle("off", !animOn); $("animBtn").setAttribute("aria-pressed", animOn);
   $("soundBtn").classList.toggle("off", !soundOn); $("soundBtn").setAttribute("aria-pressed", soundOn);
   $("soundBtn").textContent = soundOn ? "🔊 소리" : "🔇 소리 끔";
   $("animBtn").textContent = animOn ? "🎞 애니메이션" : "🎞 애니메이션 끔";
+  $("learnBtn").classList.toggle("off", !learnOn); $("learnBtn").setAttribute("aria-pressed", learnOn);
+  $("learnBtn").textContent = learnOn ? "🎓 학습" : "🎓 학습 끔";
 }
 $("animBtn").onclick = () => { animOn = !animOn; store.set("chess.anim", animOn); renderToggles(); };
 $("soundBtn").onclick = () => { soundOn = !soundOn; store.set("chess.sound", soundOn); renderToggles(); };
+$("learnBtn").onclick = () => { learnOn = !learnOn; store.set("chess.learn", learnOn); renderToggles(); render();
+  toast(learnOn ? "학습 모드: 내가 둔 수를 평가해요" : "학습 모드를 껐어요"); };
 renderToggles();
 
 async function goPly(n) {
@@ -1357,7 +1456,7 @@ async function loadPgn() {
     const m = String(e.message).match(/ValueError: (.*)/);
     $("pgnErr").textContent = m ? m[1].trim() : "PGN을 읽을 수 없어요"; return;
   }
-  S = st; myColor = pendingColor = S.turn;
+  S = st; myColor = pendingColor = S.turn; analyses = []; coachPly = -1; betterArrow = null;
   document.querySelectorAll("#colorSeg button").forEach((b) => b.classList.toggle("on", b.dataset.c === myColor));
   selected = null; gameOverShown = false; resetReplay(); gameNo++; hideBanner();
   imported = S.over ? { game: gameNo, plies: S.sans.length } : { game: -1, plies: -1 };
