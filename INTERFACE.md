@@ -18,9 +18,10 @@ choose_move(board, depth=3) -> Move   # minimax with alpha-beta; must not leave 
                            # e.g. 'e4', 'Nf3', 'Nbd7', 'exd5', 'e8=Q', 'O-O', 'O-O-O', with '+' for check, '#' for mate.
 - board.fen() -> str       # full FEN of the current position (6 fields); Board(board.fen()) reproduces it.
 - board.captured_pieces() -> list[str]   # captured piece letters in move order, including en passant. A promotion adds only its victim, if any.
-- choose_move(board, depth=3, time_limit=None) -> Move
+- choose_move(board, depth=3, time_limit=None, skill=None) -> Move | None
     depth: maximum search depth. time_limit: seconds (float) or None.
-    With time_limit, use iterative deepening up to `depth` and return the best move from the last completed iteration.
+    With time_limit, use iterative deepening up to the applicable depth limit and select from the last completed iteration.
+    `skill` accepts `None` (the original strongest behavior) or an integer from 1 to 10. Levels 1–9 cap depth and randomly sample top moves, favoring smaller evaluation losses. Level 10 uses the full search. Levels 4–10 always take an available mate in one, even with an expired search budget. Invalid levels raise `ValueError`.
     Must still leave the board unchanged. Existing call choose_move(board, depth) keeps working.
 - evaluate_position(board) -> int   # centipawns from White's perspective after a one-ply search with quiescence. Draws score 0, and mate scores near +/-100000 encode mate distance. Leaves the board unchanged.
 - analyze_move(board, move, time_limit=0.3) -> dict
