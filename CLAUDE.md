@@ -18,3 +18,4 @@
 ## 검증
 - `engine.py` 수정 후에는 perft 기준값이 그대로인지 확인
 - 웹 버전에 영향이 있는 변경은 브라우저에서 한 판 두어 확인
+- `worker.js`를 바꾸면 `index.html`의 `WORKER_VERSION`도 올릴 것 (브라우저 캐시에 남은 예전 워커 방지). `engine.py`, `ai.py`는 `no-cache`로 불러오므로 해당 없음
