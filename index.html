@@ -351,7 +351,11 @@
       </div>
     </div>
     <div class="game-only">
-      <label>AI 난이도 (수당 생각 시간)</label>
+      <label>AI 난이도 · 학습자 단계</label>
+      <div class="seg" id="skillSeg">
+        <button data-s="1" title="AI skill 1: 자주 실수해요">입문</button><button data-s="3" title="AI skill 3">초급</button><button data-s="5" title="AI skill 5: 1수 메이트는 놓치지 않아요">중급</button><button data-s="8" title="AI skill 8">상급</button>
+      </div>
+      <label>AI 난이도 · 최강 엔진 (수당 생각 시간)</label>
       <div class="seg" id="levelSeg">
         <button data-t="0.3">쉬움 <small>0.3초</small></button><button data-t="1" class="on">보통 <small>1초</small></button><button data-t="3">어려움 <small>3초</small></button>
       </div>
@@ -495,7 +499,7 @@ let S = null;               // game state from the engine
 let myColor = "w", pendingColor = "w", flipped = false;
 // Difficulty is a time budget; iterative deepening goes as deep as the time allows.
 const MAX_DEPTH = 12;
-let timeLimit = 1, selected = null, thinking = false;
+let timeLimit = 1, skill = 0, selected = null, thinking = false;
 let viewPly = null, viewFrame = null; // replay: ply being viewed (null = live game) and its position
 let frameCache = {}, frameToken = 0;
 let drag = null;            // {from, ghost, el, moved, pointerId}
@@ -523,7 +527,7 @@ let skipAnim = false;       // the next move was dropped by drag-and-drop: alrea
 
 // ---- worker RPC ----
 // Bump on every release that changes worker.js, so browsers never pair a new page with a cached old worker.
-const WORKER_VERSION = "2026-11-29.5";
+const WORKER_VERSION = "2026-11-29.6";
 const worker = new Worker("worker.js?v=" + WORKER_VERSION);
 let nextId = 0; const waiting = {};
 function call(msg) {
@@ -1045,7 +1049,7 @@ async function maybeAI() {
   render(); renderThink();
   await new Promise((r) => setTimeout(r, 50));
   try {
-    S = (await call({ cmd: "ai", depth: MAX_DEPTH, time: timeLimit })).state;
+    S = (await call({ cmd: "ai", depth: MAX_DEPTH, time: skill ? 1 : timeLimit, skill })).state;
     think.last = { san: S.sans[S.sans.length - 1], secs: (performance.now() - think.start) / 1000 };
   } finally { thinking = false; clearInterval(think.timer); }
   render(); renderThink();
@@ -1430,12 +1434,13 @@ function saveGame() {
   if (!restoreDone || !S || mode !== "game") return;   // lessons never overwrite the saved game
   try {
     if (!S.moves.length && !S.startFen) { localStorage.removeItem(SAVE_KEY); return; }
-    localStorage.setItem(SAVE_KEY, JSON.stringify({ v: 1, startFen: S.startFen, moves: S.moves, myColor, flipped, timeLimit, analyses }));
+    localStorage.setItem(SAVE_KEY, JSON.stringify({ v: 1, startFen: S.startFen, moves: S.moves, myColor, flipped, timeLimit, skill, analyses }));
   } catch { /* storage full or disabled: play on without saving */ }
 }
 function syncControls() {
   document.querySelectorAll("#colorSeg button").forEach((b) => b.classList.toggle("on", b.dataset.c === myColor));
-  document.querySelectorAll("#levelSeg button").forEach((b) => b.classList.toggle("on", +b.dataset.t === timeLimit));
+  document.querySelectorAll("#levelSeg button").forEach((b) => b.classList.toggle("on", !skill && +b.dataset.t === timeLimit));
+  document.querySelectorAll("#skillSeg button").forEach((b) => b.classList.toggle("on", +b.dataset.s === skill));
 }
 async function restoreSaved() {
   let data;
@@ -1453,6 +1458,7 @@ async function restoreSaved() {
   myColor = pendingColor = data.myColor === "b" ? "b" : "w";
   flipped = !!data.flipped;
   if ([0.3, 1, 3].includes(data.timeLimit)) timeLimit = data.timeLimit;
+  skill = [1, 3, 5, 8].includes(data.skill) ? data.skill : 0;
   analyses = Array.isArray(data.analyses) ? data.analyses.slice(0, S.sans.length) : [];
   coachPly = -1;
   syncControls();
@@ -1674,7 +1680,8 @@ function segment(id, onPick) {
   });
 }
 segment("colorSeg", (d) => { pendingColor = d.c; newGame(); });
-segment("levelSeg", (d) => { timeLimit = +d.t; saveGame(); });
+segment("levelSeg", (d) => { timeLimit = +d.t; skill = 0; syncControls(); saveGame(); });
+segment("skillSeg", (d) => { skill = +d.s; syncControls(); saveGame(); });
 $("newBtn").onclick = newGame;
 $("undoBtn").onclick = undo;
 $("flipBtn").onclick = () => { flipped = !flipped; render(); };
