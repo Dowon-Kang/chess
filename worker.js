@@ -74,6 +74,70 @@ def undo(n):
         board.pop(); sans.pop(); played.pop()
     return state()
 
+import re as _re
+
+def _pgn_tokens(text):
+    # Movetext tokens of the first game: drops tags, {comments}, ;comments,
+    # (variations), $NAGs, move numbers, !? annotations and the result.
+    tags = dict(_re.findall(r'\\[\\s*(\\w+)\\s+"([^"]*)"\\s*\\]', text))
+    body = _re.sub(r'\\[[^\\]]*\\]', ' ', text)
+    body = _re.sub(r'\\{[^}]*\\}', ' ', body)
+    body = _re.sub(r';[^\\n]*', ' ', body)
+    while True:                                   # nested variations, innermost first
+        stripped = _re.sub(r'\\([^()]*\\)', ' ', body)
+        if stripped == body:
+            break
+        body = stripped
+    body = _re.sub(r'\\$\\d+', ' ', body)
+    tokens = []
+    for tok in body.split():
+        tok = _re.sub(r'^\\d+\\.(\\.\\.)?', '', tok)  # "12." "12..." glued to the move
+        tok = tok.rstrip('!?')
+        if not tok or tok in ('1-0', '0-1', '1/2-1/2', '*') or _re.fullmatch(r'\\d+\\.*', tok):
+            continue
+        tokens.append(tok)
+    return tags, tokens
+
+def _norm(san):
+    return san.replace('+', '').replace('#', '').replace('0-0-0', 'O-O-O').replace('0-0', 'O-O')
+
+def _find_move(b, tok):
+    want = _norm(tok)
+    legal = b.legal_moves()
+    for m in legal:                               # exact SAN first
+        if _norm(b.san(m)) == want:
+            return m
+    loose = _re.sub(r'([a-h][18])([QRBN])$', r'\\1=\\2', want)   # "e8Q" -> "e8=Q"
+    for m in legal:
+        if _norm(b.san(m)) == loose:
+            return m
+    return b.parse_move(loose)                    # over-disambiguated or UCI-style moves
+
+def load_pgn(text):
+    # Parse and play the whole game on a fresh board first, so a bad PGN never
+    # touches the current game.
+    global board, sans, played, start_fen, start
+    tags, tokens = _pgn_tokens(text)
+    fen = tags.get('FEN') if tags.get('SetUp', '1') == '1' else None
+    new = Board(fen) if fen else Board()
+    if fen:
+        _check_position(new)
+    first_move, black_first = new.fullmove, new.turn == 'b'
+    new_sans, new_played = [], []
+    for i, tok in enumerate(tokens):
+        m = _find_move(new, tok)
+        if m is None:
+            pos = i + (1 if black_first else 0)
+            num = first_move + pos // 2
+            raise ValueError(f"{num}{'...' if pos % 2 else '.'} {tok}: 이 국면에서 둘 수 없는 수예요")
+        new_sans.append(new.san(m)); new_played.append(m); new.push(m)
+    if not new_sans and not fen:
+        raise ValueError("PGN에서 수를 찾지 못했어요")
+    board, sans, played = new, new_sans, new_played
+    start_fen = fen and Board(fen).fen()
+    start = (first_move, black_first)
+    return state()
+
 def frame(n):
     # Position after the first n moves of this game, for the replay view.
     # Rebuilt from the start position so the live board is never touched.
@@ -131,7 +195,9 @@ onmessage = async ({ data }) => {
     else if (data.cmd === "ai") out = { state: call(`ai(${data.depth | 0}, ${+data.time || 0})`) };
     else if (data.cmd === "undo") out = { state: call(`undo(${data.n | 0})`) };
     else if (data.cmd === "frame") out = { frame: call(`frame(${data.n | 0})`) };
+    else if (data.cmd === "pgnload") out = { state: call(`load_pgn(${q(data.text)})`) };
     else if (data.cmd === "pgn") out = { text: py.runPython(`pgn(${q(data.white)}, ${q(data.black)})`) };
+    else throw new Error("unknown command: " + data.cmd);
     postMessage({ type: "result", id: data.id, ...out });
   } catch (e) {
     postMessage({ type: "result", id: data.id, error: String(e) });
