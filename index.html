@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko">
+<html lang="ko" class="mode-game">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -174,6 +174,24 @@
     border: 1px solid var(--btn-hover); border-radius: 6px; padding: 8px; font: 13px/1.4 ui-monospace, Consolas, monospace; }
   .modal .err { color: var(--err); font-size: 13px; min-height: 18px; }
   .toggle.off { opacity: .55; }
+  /* modes: game / lesson */
+  .tabs button { font-weight: 600; }
+  :root.mode-lesson .game-only, :root.mode-game .lesson-only { display: none !important; }
+  .lesson-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .lesson-head b { font-size: 17px; }
+  .lesson-progress { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .lesson-text { margin: 0; font-size: 14px; line-height: 1.55; }
+  .lesson-text.done { color: var(--accent); font-weight: 600; }
+  .lesson-text.fail { color: var(--err); font-weight: 600; }
+  .lesson-list { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
+  .lesson-list button { text-align: left; font-size: 13px; padding: 7px 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  :root.mode-lesson .captured { visibility: hidden; }   /* material balance means nothing in a lesson */
+  .lesson-list button[aria-current="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
+  .lesson-list .chk { color: var(--accent); font-weight: 700; margin-right: 4px; }
+  .sq.goal { box-shadow: inset 0 0 0 4px #e0a800; }
+  .sq .star { position: absolute; z-index: 2; pointer-events: none; color: #f5b800; line-height: 1;
+    text-shadow: 0 0 2px #000, 0 0 2px #000; font-size: calc(var(--size) * .07); }
+  .sq .star.on-piece { top: 2px; right: 3px; font-size: calc(var(--size) * .04); }
   .spinner { width: 34px; height: 34px; border: 4px solid var(--track); border-top-color: var(--accent);
     border-radius: 50%; animation: spin 1s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
@@ -233,22 +251,36 @@
   </div>
   <div class="panel">
     <h1>♟ Chess</h1>
+    <div class="seg tabs" id="modeSeg" role="group" aria-label="모드">
+      <button data-m="game" class="on" aria-pressed="true">♟ 대국</button><button data-m="lesson" aria-pressed="false">📘 레슨</button>
+    </div>
     <div class="status" id="status">준비 중</div>
-    <div>
+    <div class="lesson-only" id="lessonPanel">
+      <div class="lesson-head"><b id="lessonTitle"></b><span class="lesson-progress" id="lessonProgress"></span></div>
+    </div>
+    <p class="lesson-only lesson-text" id="lessonText" aria-live="polite"></p>
+    <div class="seg lesson-only">
+      <button id="lessonRetry">↺ 다시 하기</button><button id="lessonNext" class="primary">다음 레슨 ▶</button>
+    </div>
+    <div class="lesson-only">
+      <label>레슨 목록</label>
+      <div class="lesson-list" id="lessonList"></div>
+    </div>
+    <div class="game-only">
       <label>내 색</label>
       <div class="seg" id="colorSeg">
         <button data-c="w" class="on">백 ♔</button><button data-c="b">흑 ♚</button>
       </div>
     </div>
-    <div>
+    <div class="game-only">
       <label>AI 난이도 (수당 생각 시간)</label>
       <div class="seg" id="levelSeg">
         <button data-t="0.3">쉬움 <small>0.3초</small></button><button data-t="1" class="on">보통 <small>1초</small></button><button data-t="3">어려움 <small>3초</small></button>
       </div>
     </div>
     <div class="seg">
-      <button class="primary" id="newBtn">새 게임</button>
-      <button id="undoBtn">무르기</button>
+      <button class="primary game-only" id="newBtn">새 게임</button>
+      <button id="undoBtn" class="game-only">무르기</button>
       <button id="hintBtn" title="추천 수 보기 (0.5초 계산)">💡 힌트</button>
       <button id="flipBtn" title="보드 뒤집기" aria-label="보드 뒤집기">⇅</button>
     </div>
@@ -256,14 +288,14 @@
       <button id="animBtn" class="toggle" title="기물 이동 애니메이션">🎞 애니메이션</button>
       <button id="soundBtn" class="toggle" title="효과음">🔊 소리</button>
     </div>
-    <div>
+    <div class="game-only">
       <label>기보 <small>(수를 누르면 그 국면을 볼 수 있어요)</small></label>
       <div class="moves" id="moves" role="region" aria-label="기보"></div>
       <div class="seg nav">
         <button id="navFirst" title="처음 (Home)" aria-label="기보 처음으로">⏮</button><button id="navPrev" title="이전 (←)" aria-label="이전 수">◀</button><button id="navNext" title="다음 (→)" aria-label="다음 수">▶</button><button id="navLast" title="현재 국면 (End)" aria-label="현재 국면으로">⏭</button>
       </div>
     </div>
-    <div class="seg">
+    <div class="seg game-only">
       <button id="pgnBtn">PGN 복사</button>
       <button id="fenBtn">FEN 복사</button>
       <button id="pgnLoadBtn">PGN 불러오기</button>
@@ -275,6 +307,38 @@
   </div>
 </div>
 <div class="toast" id="toast"></div>
+<script type="application/json" id="lessonData">[
+  {"id": "rook", "type": "reach", "title": "룩", "fen": "8/8/4k3/8/3R4/8/8/1K6 w - - 0 1", "piece": "d4", "targets": ["d8", "h8", "h1"],
+   "text": "룩은 가로·세로로 원하는 만큼 곧게 움직여요. 다른 기물을 뛰어넘을 수는 없어요. 별(★) 칸을 차례로 찾아가세요.",
+   "done": "룩은 열린 줄에서 가장 힘이 세요. 나중에 체크메이트할 때도 큰 역할을 해요."},
+  {"id": "bishop", "type": "reach", "title": "비숍", "fen": "8/8/4k3/8/8/8/8/1KB5 w - - 0 1", "piece": "c1", "targets": ["f4", "h6", "f8"],
+   "text": "비숍은 대각선으로만 움직여요. 그래서 처음 시작한 칸과 같은 색 칸에만 갈 수 있어요.",
+   "done": "이 비숍은 계속 어두운 칸에만 있었죠? 비숍 두 개가 서로 다른 색을 맡아요."},
+  {"id": "queen", "type": "reach", "title": "퀸", "fen": "6k1/8/8/8/8/8/8/1K1Q4 w - - 0 1", "piece": "d1", "targets": ["d7", "a4", "h4"],
+   "text": "퀸은 룩과 비숍을 합친 기물이에요. 가로·세로·대각선 어느 방향으로든 곧게 움직여요.",
+   "done": "퀸은 가장 강한 기물이에요(9점). 쉽게 잃지 않도록 조심하세요."},
+  {"id": "knight", "type": "reach", "title": "나이트", "fen": "k7/8/8/8/8/8/PPPPPPPP/1N2K3 w - - 0 1", "piece": "b1", "targets": ["c3", "e4", "f6"],
+   "text": "나이트는 L자(두 칸 + 옆으로 한 칸)로 움직이고, 다른 기물을 뛰어넘을 수 있는 유일한 기물이에요.",
+   "done": "폰 위를 뛰어넘었죠? 나이트는 막힌 국면에서 특히 쓸모가 있어요."},
+  {"id": "king", "type": "reach", "title": "킹", "fen": "k7/8/8/8/8/8/8/4K3 w - - 0 1", "piece": "e1", "targets": ["e2", "f3", "g4"],
+   "text": "킹은 어느 방향으로든 한 칸씩 움직여요. 킹을 잃으면 게임이 끝나니 가장 소중한 기물이에요.",
+   "done": "킹은 공격받는 칸으로는 갈 수 없어요. 그게 체크메이트의 핵심이에요."},
+  {"id": "pawn", "type": "reach", "title": "폰", "fen": "k7/8/8/3p4/8/8/4P3/4K3 w - - 0 1", "piece": "e2", "targets": ["e4", "d5"],
+   "text": "폰은 앞으로 한 칸 가요. 처음 움직일 때만 두 칸 갈 수 있고, 잡을 때는 대각선 앞으로 잡아요. 먼저 두 칸 전진한 뒤 흑 폰을 잡아 보세요.",
+   "done": "폰은 뒤로 가지 못해요. 그래서 폰을 움직일 때는 한 번 더 생각하세요."},
+  {"id": "promotion", "type": "reach", "title": "프로모션", "fen": "8/4P3/k7/8/8/8/8/4K3 w - - 0 1", "piece": "e7", "targets": ["e8"],
+   "text": "폰이 끝 줄에 닿으면 퀸·룩·비숍·나이트 중 하나로 바뀌어요. 이걸 프로모션이라고 해요. 폰을 e8로 보내세요.",
+   "done": "대부분은 퀸을 고르지만, 가끔은 나이트가 더 나을 때도 있어요."},
+  {"id": "mate1", "type": "mate", "title": "체크메이트 1수", "fen": "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", "limit": 1,
+   "text": "체크는 킹이 공격받는 상태, 체크메이트는 킹이 어디로도 피할 수 없는 체크예요. 한 수로 체크메이트해 보세요. 흑 킹 앞을 자기 폰이 막고 있어요.",
+   "done": "이걸 '백랭크 메이트'라고 해요. 내 킹 앞의 폰도 가끔은 한 칸 열어 두세요."},
+  {"id": "kq", "type": "mate", "title": "킹 + 퀸 체크메이트", "fen": "8/8/8/4k3/8/8/8/4K2Q w - - 0 1", "limit": 15,
+   "text": "퀸으로 흑 킹이 갈 수 있는 공간을 조금씩 줄이고, 내 킹을 데려와 함께 몰아붙이세요. 15수 안에 체크메이트하세요. 흑 킹이 둘 곳이 없는데 체크가 아니면 스테일메이트(무승부)가 되니 조심하세요.",
+   "done": "퀸이 '나이트 한 칸 거리'에서 킹을 가두는 모양을 기억해 두세요."},
+  {"id": "kr", "type": "mate", "title": "킹 + 룩 체크메이트", "fen": "8/8/8/4k3/8/8/8/R3K3 w - - 0 1", "limit": 25,
+   "text": "룩으로 한 줄을 막아 흑 킹을 가장자리로 몰고, 내 킹을 맞은편에 세운 뒤 룩으로 체크하면 메이트예요. 25수 안에 해 보세요. 막히면 💡 힌트를 써도 돼요.",
+   "done": "킹과 룩만으로도 반드시 이길 수 있어요. 끝내기의 기본기를 익혔어요!"}
+]</script>
 <div class="modal" id="pgnModal" hidden role="dialog" aria-modal="true" aria-labelledby="pgnTitle">
   <div class="card">
     <h2 id="pgnTitle">PGN 불러오기</h2>
@@ -372,6 +436,8 @@ function render() {
   const showHint = live && hint && hint.fen === S.fen;
   if (live && hint && hint.fen !== S.fen) hint = null;   // the game moved on: drop the stale hint
   const hintSqs = showHint ? [sqIdx(hint.uci.slice(0, 2)), sqIdx(hint.uci.slice(2, 4))] : [];
+  const cur = mode === "lesson" && lesson ? LESSONS[lesson.idx] : null;
+  const goalSq = cur && cur.type === "reach" && lesson.status === "play" ? sqIdx(cur.targets[lesson.t]) : -1;
 
   for (let row = 0; row < 8; row++) {
     for (let col = 0; col < 8; col++) {
@@ -382,14 +448,17 @@ function render() {
       d.dataset.i = i;
       d.setAttribute("role", "button");
       d.tabIndex = i === focusSq ? 0 : -1;
+      const isGoal = goalSq === i;   // lesson target square
       const flags = [];
       if (live && i === selected) flags.push("선택됨");
       if (targets.includes(i)) flags.push(p ? "잡을 수 있음" : "이동 가능");
       if (i === kingInCheck) flags.push("체크");
       if (lastSqs.includes(i)) flags.push("마지막 수");
+      if (isGoal) flags.push("목표 칸");
       d.setAttribute("aria-label", [FILES[file] + (rank + 1), p ? pieceKo(p) : "빈 칸", ...flags].join(", "));
       if (lastSqs.includes(i)) d.classList.add("last");
       if (hintSqs.includes(i)) d.classList.add("hintsq");
+      if (isGoal) d.classList.add("goal");
       if (live && i === selected) d.classList.add("sel");
       if (i === kingInCheck) d.classList.add("check");
       if (targets.includes(i)) d.classList.add("target", ...(p ? ["cap"] : []));
@@ -399,6 +468,7 @@ function render() {
         s.textContent = GLYPH[p]; d.appendChild(s);
         if ((animating[i] || 0) > performance.now()) s.style.visibility = "hidden";
       }
+      if (isGoal) d.insertAdjacentHTML("beforeend", `<span class="star${p ? " on-piece" : ""}" aria-hidden="true">★</span>`);
       if (col === 0) d.insertAdjacentHTML("beforeend", `<span class="coord r">${rank + 1}</span>`);
       if (row === 7) d.insertAdjacentHTML("beforeend", `<span class="coord f">${FILES[file]}</span>`);
       boardEl.appendChild(d);
@@ -412,11 +482,12 @@ function render() {
   $("navFirst").disabled = $("navPrev").disabled = at === 0;
   $("navNext").disabled = $("navLast").disabled = live;
   drawArrow(showHint ? hintSqs : null);
-  $("hintBtn").disabled = hintBusy || !canMove();
+  $("hintBtn").disabled = hintBusy || !canMove() || (cur && cur.type === "reach");
   saveGame();
   afterRender(live, B);
   if (!S.over) hideBanner();
-  if (S.over && !thinking && !gameOverShown) { gameOverShown = true; showGameOver(); }
+  if (mode === "lesson") { hideBanner(); renderLesson(); }
+  else if (S.over && !thinking && !gameOverShown) { gameOverShown = true; showGameOver(); }
 }
 
 // Animate and play sounds when the drawn position moved exactly one move forward.
@@ -525,6 +596,13 @@ function outcomeKo() {
 }
 
 function renderStatus() {
+  if (mode === "lesson" && lesson) {
+    const L = LESSONS[lesson.idx];
+    statusEl.classList.toggle("over", lesson.status === "done");
+    statusEl.textContent = lesson.status === "done" ? "레슨 완료! ✓" : lesson.status === "fail" ? "다시 해 보세요" :
+      thinking ? "흑이 생각 중…" : L.type === "reach" ? "별(★) 칸으로 가세요" : "체크메이트를 노리세요";
+    return;
+  }
   statusEl.classList.toggle("over", S.over && viewPly === null);
   if (viewPly !== null) {
     statusEl.textContent = viewPly === 0 ? "기보 보기: 시작 국면 (⏭로 현재 국면)" : `기보 보기: ${moveLabel(viewPly - 1)} 뒤 (⏭로 현재 국면)`;
@@ -621,8 +699,13 @@ function toast(msg) {
 }
 
 // ---- interaction ----
-const canMove = () => S && viewPly === null && !thinking && !busy && !promoResolve && !S.over && S.turn === myColor;
+const canMove = () => S && (mode === "game" || (lesson && lesson.status === "play")) && viewPly === null && !thinking && !busy && !promoResolve && (!S.over || practicing()) && S.turn === myColor;
+// Move-practice positions like K+B vs K are 'insufficient material' draws for the engine;
+// that does not matter when you are only practising how a piece moves.
+function practicing() { return mode === "lesson" && !!lesson && LESSONS[lesson.idx].type === "reach"; }
 const isMine = (p) => p && isWhite(p) === (myColor === "w");
+// In a move-practice lesson only the lesson piece may move.
+const canPick = (i) => isMine(S.squares[i]) && !(mode === "lesson" && lesson && lesson.pieceSq !== null && i !== lesson.pieceSq);
 const movesBetween = (a, b) => S.legal.filter((m) => sqIdx(m.slice(0, 2)) === a && sqIdx(m.slice(2, 4)) === b);
 
 async function tryMove(from, to) {
@@ -639,7 +722,7 @@ async function clickSquare(i) {
   if (!canMove()) return;
   focusSq = i;
   if (selected !== null && await tryMove(selected, i)) return;
-  selected = isMine(S.squares[i]) && i !== selected ? i : null;
+  selected = canPick(i) && i !== selected ? i : null;
   render();
 }
 
@@ -685,7 +768,7 @@ boardEl.addEventListener("pointerover", (e) => {
   const sq = e.target.closest(".sq");
   if (!sq || !canMove() || selected !== null) return;
   const i = +sq.dataset.i;
-  if (!isMine(S.squares[i])) return;
+  if (!canPick(i)) return;
   for (const m of S.legal) {
     if (sqIdx(m.slice(0, 2)) !== i) continue;
     const t = squareEl(sqIdx(m.slice(2, 4)));
@@ -698,7 +781,7 @@ boardEl.addEventListener("pointerleave", clearHints);
 boardEl.addEventListener("pointerdown", (e) => {
   const sq = e.target.closest(".sq"); if (!sq || !canMove()) return;
   const i = +sq.dataset.i;
-  if (!isMine(S.squares[i])) { clickSquare(i); return; }
+  if (!canPick(i)) { clickSquare(i); return; }
   e.preventDefault();
   skipAnim = false;
   const wasSelected = selected === i;
@@ -779,6 +862,7 @@ function flushRestart() {
 
 async function playMove(uci) {
   S = (await call({ cmd: "play", uci })).state; render();
+  if (mode === "lesson") { await lessonAfterMove(uci); return; }
   if (flushRestart()) return;
   await maybeAI();
 }
@@ -845,6 +929,115 @@ async function undo() {
   await maybeAI();  // e.g. undoing back to the start while playing Black
 }
 
+// ---- lessons ----
+const LESSONS = JSON.parse($("lessonData").textContent);
+const LESSON_KEY = "chess.lessons";
+let mode = "game";          // "game" | "lesson"
+let lesson = null;          // {idx, t (next target), pieceSq, moves, status: "play" | "done" | "fail", msg}
+let gameColor = null;       // your colour in the game, restored when leaving lessons
+const lessonsDone = () => { try { return JSON.parse(localStorage.getItem(LESSON_KEY) || "[]"); } catch { return []; } };
+
+async function setMode(m) {
+  if (m === mode || !S) return;
+  if (thinking || busy) { toast("AI 수가 끝난 뒤에 바꿔 주세요"); return; }
+  cancelPromotion(); hint = null; selected = null;
+  document.querySelectorAll("#modeSeg button").forEach((b) => { const on = b.dataset.m === m; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+  document.documentElement.classList.toggle("mode-lesson", m === "lesson");
+  document.documentElement.classList.toggle("mode-game", m === "game");
+  if (m === "lesson") {
+    gameColor = myColor; mode = "lesson"; myColor = "w";
+    const done = lessonsDone(), next = LESSONS.findIndex((L) => !done.includes(L.id));
+    await startLesson(next < 0 ? 0 : next);
+  } else {
+    mode = "game"; lesson = null; myColor = pendingColor = gameColor || myColor;
+    if (!(await restoreSaved())) {           // no saved game: a fresh one in your colour
+      S = (await call({ cmd: "new" })).state;
+      selected = null; gameOverShown = false; resetReplay(); gameNo++;
+    }
+    syncControls(); render(); clearThink();
+    if (!S.over && S.turn !== myColor) await maybeAI();
+  }
+}
+
+async function startLesson(i) {
+  if (thinking || busy) return;
+  const L = LESSONS[i];
+  lesson = { idx: i, t: 0, pieceSq: L.piece ? sqIdx(L.piece) : null, moves: 0, status: "play", msg: "" };
+  S = (await call({ cmd: "new", fen: L.fen })).state;
+  selected = null; hint = null; gameOverShown = true; resetReplay(); gameNo++;
+  if (flipped) flipped = false;
+  render(); clearThink();
+  announce(`${L.title} 레슨. ${L.text}`);
+}
+
+function renderLesson() {
+  if (!lesson) return;
+  const L = LESSONS[lesson.idx], done = lessonsDone();
+  $("lessonTitle").textContent = `${lesson.idx + 1}. ${L.title}`;
+  $("lessonProgress").textContent = L.type === "reach" ? `★ ${lesson.t} / ${L.targets.length}` : `${lesson.moves} / ${L.limit}수`;
+  const t = $("lessonText");
+  t.className = "lesson-only lesson-text" + (lesson.status === "done" ? " done" : lesson.status === "fail" ? " fail" : "");
+  t.textContent = lesson.status === "done" ? `잘했어요! ${L.done}` : lesson.status === "fail" ? lesson.msg : L.text;
+  $("lessonNext").textContent = lesson.idx === LESSONS.length - 1 ? "대국하러 가기 ▶" : "다음 레슨 ▶";
+  const list = $("lessonList");
+  if (list.childElementCount !== LESSONS.length) {
+    list.innerHTML = LESSONS.map((x, k) => `<button data-k="${k}"></button>`).join("");
+    list.querySelectorAll("button").forEach((b) => b.onclick = () => startLesson(+b.dataset.k));
+  }
+  list.querySelectorAll("button").forEach((b, k) => {
+    const ok = done.includes(LESSONS[k].id);
+    b.innerHTML = `${ok ? '<span class="chk" aria-label="완료">✓</span>' : ""}${k + 1}. ${LESSONS[k].title}`;
+    b.setAttribute("aria-current", k === lesson.idx);
+  });
+}
+
+async function lessonAfterMove(uci) {
+  const L = LESSONS[lesson.idx];
+  if (L.type === "reach") {
+    const to = uci.slice(2, 4);
+    lesson.pieceSq = sqIdx(to);
+    if (to === L.targets[lesson.t]) { lesson.t++; if (lesson.t < L.targets.length) announce(`별 ${lesson.t}개! 다음은 ${L.targets[lesson.t]}`); }
+    if (lesson.t >= L.targets.length) return lessonDone();
+    // practice keeps it White's move: same position, White to play again
+    const f = S.fen.split(" "); f[1] = "w"; f[3] = "-";
+    try {
+      S = (await call({ cmd: "new", fen: f.join(" ") })).state;
+    } catch {
+      // the move checks the black king, so "White to move again" would be illegal: take it back
+      S = (await call({ cmd: "undo", n: 1 })).state;
+      lesson.pieceSq = sqIdx(uci.slice(0, 2));
+      if (to === L.targets[lesson.t - 1]) lesson.t--;
+      toast("그 칸은 흑 킹을 체크해요. 이 레슨에서는 다른 칸으로 가 보세요");
+      announce("그 칸은 흑 킹을 체크해서 되돌렸어요");
+    }
+    render();
+    return;
+  }
+  lesson.moves++;
+  if (S.over) return S.outcome === "White wins by checkmate" ? lessonDone() : lessonFail(drawReason());
+  if (lesson.moves >= L.limit) return lessonFail(L.limit === 1 ? "체크메이트가 아니에요. 흑 킹이 피할 칸이 없는 체크를 찾아보세요." : `${L.limit}수 안에 체크메이트하지 못했어요. 다시 해 보세요!`);
+  await maybeAI();                                        // the engine moves the black king
+  if (mode === "lesson" && S.over) lessonFail(drawReason());
+  render();
+}
+function drawReason() {
+  return S.outcome === "Draw by stalemate" ? "스테일메이트! 흑 킹이 둘 곳은 없지만 체크가 아니라 무승부예요. 킹에게 숨 쉴 칸을 남기면서 몰아 보세요."
+       : S.outcome === "Draw by insufficient material" ? "기물을 잃어서 더는 체크메이트할 수 없어요. 퀸·룩이 잡히지 않게 킹으로 지켜 주세요."
+       : "무승부가 됐어요. 다시 해 보세요!";
+}
+function lessonDone() {
+  lesson.status = "done";
+  const done = lessonsDone(); const id = LESSONS[lesson.idx].id;
+  if (!done.includes(id)) { done.push(id); try { localStorage.setItem(LESSON_KEY, JSON.stringify(done)); } catch {} }
+  playSound("win"); announce(`레슨 완료! ${LESSONS[lesson.idx].done}`);
+  render();
+}
+function lessonFail(msg) { lesson.status = "fail"; lesson.msg = msg; playSound("loss"); announce(msg); render(); }
+
+document.querySelectorAll("#modeSeg button").forEach((b) => b.onclick = () => setMode(b.dataset.m));
+$("lessonRetry").onclick = () => lesson && startLesson(lesson.idx);
+$("lessonNext").onclick = () => { if (!lesson) return; if (lesson.idx < LESSONS.length - 1) startLesson(lesson.idx + 1); else setMode("game"); };
+
 // ---- hint ----
 function drawArrow(sqs) {
   const svg = $("arrow");
@@ -873,7 +1066,7 @@ $("hintBtn").onclick = showHint;
 
 // ---- autosave: the live game survives a reload ----
 function saveGame() {
-  if (!restoreDone || !S) return;
+  if (!restoreDone || !S || mode !== "game") return;   // lessons never overwrite the saved game
   try {
     if (!S.moves.length && !S.startFen) { localStorage.removeItem(SAVE_KEY); return; }
     localStorage.setItem(SAVE_KEY, JSON.stringify({ v: 1, startFen: S.startFen, moves: S.moves, myColor, flipped, timeLimit }));
