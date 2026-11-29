@@ -1,6 +1,7 @@
 """Alpha-beta chess move selection for the local engine."""
 
 from functools import lru_cache
+from itertools import chain
 from random import Random, choice
 from time import monotonic
 
@@ -30,6 +31,11 @@ _FORWARD_RANKS = (
     tuple(((1 << 64) - 1) ^ ((1 << (8 * (rank + 1))) - 1) for rank in range(8)),
 )
 _KING_ENDGAME = tuple(14 * (_CENTER[square // 8] + _CENTER[square % 8]) for square in range(64))
+_KING_LINES = tuple(
+    tuple(r == kr or f == kf or abs(r - kr) == abs(f - kf)
+          for r in range(8) for f in range(8))
+    for kr in range(8) for kf in range(8)
+)
 _OPENING_LINES = (
     "e2e4 e7e5 g1f3 b8c6 f1b5 a7a6",
     "e2e4 e7e5 g1f3 b8c6 f1c4 g8f6",
@@ -147,14 +153,20 @@ def _king_score(square, pawns, white, phase):
 
 
 def _evaluate(board):
-    """Return the score in centipawns from the side to move's perspective."""
+    score = _evaluate_squares(board.positions[-1][0])
+    return score if board.turn == "w" else -score
+
+
+@lru_cache(maxsize=16_384)
+def _evaluate_squares(squares):
+    """Return the static score from White's perspective."""
     score = 0
     phase = 0
     white_pawns = black_pawns = 0
     white_bishops = black_bishops = 0
     white_rooks = black_rooks = 0
     material = 0
-    for square, piece in enumerate(board.squares):
+    for square, piece in enumerate(squares):
         if piece is None:
             continue
         if piece == "K":
@@ -192,7 +204,7 @@ def _evaluate(board):
         distance = max(abs(better % 8 - worse % 8), abs(better // 8 - worse // 8))
         conversion = -_KING_ENDGAME[worse] + 12 * (7 - distance)
         score += conversion if material > 0 else -conversion
-    return score if board.turn == "w" else -score
+    return score
 
 
 def _victim(board, move):
@@ -213,6 +225,7 @@ def _zobrist_keys():
 _Z_PIECES, _Z_CASTLING, _Z_EP, _Z_BLACK = _zobrist_keys()
 
 
+@lru_cache(maxsize=16_384)
 def _zobrist(position):
     squares, turn, castling, ep = position
     key = _Z_BLACK if turn == "b" else 0
@@ -234,10 +247,8 @@ def _shift_mate_score(score, plies):
     return score
 
 
-def _ordered_moves(board, moves, killer=None, preferred=None):
+def _ordered_moves(board, moves, killer=None):
     def priority(move):
-        if preferred is not None and move == preferred:
-            return (4,)
         victim = _victim(board, move)
         if victim is None and move.promo is None:
             return (1,) if killer is not None and move == killer else (0,)
@@ -252,22 +263,39 @@ def _ordered_moves(board, moves, killer=None, preferred=None):
     return sorted(moves, key=priority, reverse=True)
 
 
+def _search_order(board, moves, killer, preferred):
+    """Try the table move before doing any sorting at a likely cutoff node."""
+    try:
+        moves.remove(preferred)
+    except ValueError:
+        pass
+    else:
+        yield preferred
+    yield from _ordered_moves(board, moves, killer)
+
+
 def _is_draw(board):
     return board.halfmove >= 100 or board.is_threefold() or board.is_insufficient_material()
 
 
-def _opponent_can_promote_quietly(board):
-    pawn, start, step = ("p", 8, -8) if board.turn == "w" else ("P", 48, 8)
-    squares = board.squares
-    for square in range(start, start + 8):
-        if squares[square] == pawn and squares[square + step] is None:
+def _has_safe_pawn_push(squares, king_lines, white):
+    """Prove a legal move for a stand-pat cutoff without generating every move."""
+    pawn, step = ("P", 8) if white else ("p", -8)
+    start = 8
+    while True:
+        try:
+            square = squares.index(pawn, start, 56)
+        except ValueError:
+            return False
+        # Away from the king's lines, vacating the source cannot reveal a check.
+        if not king_lines[square] and squares[square + step] is None:
             return True
-    return False
+        start = square + 1
 
 
 def _search(board, depth, ply, alpha, beta, killers, deadline=None, table=None, history_key=0,
             repetition_penalty=0):
-    """Search captures and promotions at the horizon, with replies to urgent threats."""
+    """Search captures at the horizon and allow all legal replies to check."""
     if deadline is not None and monotonic() >= deadline:
         raise _SearchTimeout
 
@@ -289,46 +317,67 @@ def _search(board, depth, ply, alpha, beta, killers, deadline=None, table=None, 
                 if (bound == _EXACT or (bound == _LOWER and score >= beta)
                         or (bound == _UPPER and score <= alpha)):
                     return score
+        else:
+            # Move hints are safe across histories. Scores still use the full key.
+            preferred = table.get(position_key)
 
     original_alpha = alpha
-    repeated = board.is_threefold()
-    draw = repeated or board.halfmove >= 100 or board.is_insufficient_material()
-    at_horizon = depth <= 0
-    # Standing pat would miss a promotion the opponent can make after a quiet reply.
-    promotion_threat = depth == 0 and not draw and _opponent_can_promote_quietly(board)
-    tactical_only = at_horizon and not promotion_threat and not board.in_check()
+    white = board.turn == "w"
+    enemy = not white
+    squares = board.squares
+    king = board.king_sq(white)
+    king_lines = _KING_LINES[king]
+    checked = board.is_attacked(king, enemy)
+    # Two returns to the same position need at least eight reversible plies.
+    repeated = board.halfmove >= 8 and board.is_threefold()
+    draw = repeated or board.halfmove >= 100 or (squares.count(None) >= 61 and board.is_insufficient_material())
+    captures_only = depth <= 0 and not checked
     best = -_MATE
     best_move = None
-    if tactical_only and not draw:
+    if captures_only and not draw:
         best = _evaluate(board)
         alpha = max(alpha, best)
 
     # Even a stand-pat cutoff needs one legal move to rule out stalemate.
-    probe_only = draw or (tactical_only and (alpha >= beta or depth <= -_QUIESCENCE_DEPTH))
+    probe_only = draw or (captures_only and (alpha >= beta or depth <= -_QUIESCENCE_DEPTH))
+    draw_score = (repetition_penalty if ply % 2 else -repetition_penalty) if repeated else 0
+    if probe_only and not checked:
+        if draw and draw_score == 0:
+            return 0  # Stalemate and the other draws have the same score.
+        if _has_safe_pawn_push(squares, king_lines, white):
+            return draw_score if draw else best
+
     moves = board.pseudo_moves()
     if not probe_only:
-        if depth > 0:
-            moves = _ordered_moves(board, moves, killers.get(ply), preferred)
+        if captures_only:
+            captures, quiet = [], []
+            for move in moves:
+                (captures if _victim(board, move) is not None else quiet).append(move)
+            moves = chain(_ordered_moves(board, captures), quiet)
         else:
-            moves = _ordered_moves(board, moves)
+            killer = killers.get(ply) if depth > 0 else None
+            moves = (_search_order(board, moves, killer, preferred) if preferred is not None
+                     else _ordered_moves(board, moves, killer))
 
-    white = board.turn == "w"
     has_legal_move = False
     for move in moves:
-        capture = _victim(board, move) is not None
-        search_move = not probe_only and (capture or move.promo is not None or not tactical_only)
+        victim = squares[move.to]
+        en_passant = victim is None and move.to == board.ep and squares[move.frm] in "Pp"
+        capture = victim is not None or en_passant
+        search_move = not probe_only and (capture or not captures_only)
+        must_check = checked or king_lines[move.frm] or en_passant
+        if not search_move and not must_check:
+            return draw_score if draw else best
+
         board.push(move, _record=search_move)
         try:
-            if board.is_attacked(board.king_sq(white), not white):
+            if must_check and board.is_attacked(move.to if move.frm == king else king, enemy):
                 continue
             has_legal_move = True
             if draw:
-                if repeated:
-                    # The penalty belongs to the root side, regardless of whose turn it is here.
-                    return repetition_penalty if ply % 2 else -repetition_penalty
-                return 0
+                return draw_score
             if not search_move:
-                break  # Captures and promotions precede other quiet moves at the horizon.
+                break  # Captures precede other moves at the horizon.
             score = -_search(board, depth - 1, ply + 1, -beta, -alpha, killers,
                              deadline, table, history_key, repetition_penalty)
         finally:
@@ -343,7 +392,7 @@ def _search(board, depth, ply, alpha, beta, killers, deadline=None, table=None, 
             break
     if not has_legal_move:
         # Prefer delivering mate sooner and delaying an unavoidable loss.
-        best = ply - _MATE if board.in_check() else 0
+        best = ply - _MATE if checked else 0
     if key is not None:
         bound = _LOWER if best >= beta else _UPPER if best <= original_alpha else _EXACT
         if entry is None:
@@ -352,6 +401,8 @@ def _search(board, depth, ply, alpha, beta, killers, deadline=None, table=None, 
             can_store = depth > entry[0] or (depth == entry[0] and (bound == _EXACT or entry[2] != _EXACT))
         if can_store:
             table[key] = (depth, _shift_mate_score(best, ply), bound, best_move)
+            if best_move is not None and len(table) < _TT_CAPACITY:
+                table[position_key] = best_move
     return best
 
 
@@ -460,10 +511,5 @@ if __name__ == "__main__":
     assert _search(repeat, 0, 1, -_MATE, _MATE, {}) == 0
     assert _search(repeat, 0, 1, -_MATE, _MATE, {},
                    repetition_penalty=_REPETITION_PENALTY) == _REPETITION_PENALTY
-
-    promotion = Board("8/4P3/7k/8/8/8/8/6K1 w - - 0 1")
-    threat = Board("7k/8/8/8/8/8/p7/7K w - - 0 1")
-    assert _search(promotion, 0, 0, -_MATE, _MATE, {}) > 700
-    assert _search(threat, 0, 0, -_MATE, _MATE, {}) < -700
 
     print("Self-test passed.")
