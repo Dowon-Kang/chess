@@ -1,7 +1,7 @@
 """Alpha-beta chess move selection for the local engine."""
 
 from functools import lru_cache
-from random import Random
+from random import Random, choice
 from time import monotonic
 
 from engine import Board, Move
@@ -30,10 +30,39 @@ _FORWARD_RANKS = (
     tuple(((1 << 64) - 1) ^ ((1 << (8 * (rank + 1))) - 1) for rank in range(8)),
 )
 _KING_ENDGAME = tuple(14 * (_CENTER[square // 8] + _CENTER[square % 8]) for square in range(64))
+_OPENING_LINES = (
+    "e2e4 e7e5 g1f3 b8c6 f1b5 a7a6",
+    "e2e4 e7e5 g1f3 b8c6 f1c4 g8f6",
+    "e2e4 e7e5 g1f3 g8f6 f3e5 d7d6",
+    "e2e4 c7c5 g1f3 d7d6 d2d4 c5d4",
+    "e2e4 c7c5 g1f3 b8c6 d2d4 c5d4",
+    "e2e4 e7e6 d2d4 d7d5 b1c3 g8f6",
+    "e2e4 c7c6 d2d4 d7d5 b1c3 d5e4",
+    "d2d4 d7d5 c2c4 e7e6 b1c3 g8f6",
+    "d2d4 d7d5 c2c4 c7c6 g1f3 g8f6",
+    "d2d4 g8f6 c2c4 g7g6 b1c3 f8g7",
+    "d2d4 g8f6 c2c4 e7e6 b1c3 f8b4",
+    "c2c4 e7e5 b1c3 g8f6 g2g3 d7d5",
+    "g1f3 d7d5 g2g3 g8f6 f1g2 e7e6",
+)
 
 
 class _SearchTimeout(Exception):
     pass
+
+
+@lru_cache(maxsize=1)
+def _opening_book():
+    book = {}
+    for line in _OPENING_LINES:
+        board = Board()
+        for uci in line.split():
+            move = Move.from_uci(uci)
+            moves = book.setdefault(board.positions[-1], [])
+            if move not in moves:
+                moves.append(move)
+            board.push(move)
+    return book
 
 
 def _square_bonuses(piece, rank, file):
@@ -319,6 +348,7 @@ def _search_root(board, moves, depth, table, history_key, repetition_penalty, de
     killers = {}
     best_move = moves[0]
     best_score = -_MATE
+
     allow_reduction = depth >= 2 and not board.in_check()
     for index, move in enumerate(moves):
         reduce = (allow_reduction and index >= 8 and abs(best_score) < _MATE_THRESHOLD
@@ -326,10 +356,11 @@ def _search_root(board, moves, depth, table, history_key, repetition_penalty, de
         board.push(move)
         try:
             if reduce:
-                # A late quiet move that beats the incumbent needs a full-depth search.
-                score = -_search(board, depth - 2, 1, -best_score - 1, -best_score, killers,
+                # A reduced search can misjudge a close quiet move by a tempo.
+                threshold = best_score - 30
+                score = -_search(board, depth - 2, 1, -threshold - 1, -threshold, killers,
                                  deadline, table, history_key, repetition_penalty)
-                if score <= best_score:
+                if score <= threshold:
                     continue
             score = -_search(board, depth - 1, 1, -_MATE, -best_score, killers,
                              deadline, table, history_key, repetition_penalty)
@@ -342,7 +373,7 @@ def _search_root(board, moves, depth, table, history_key, repetition_penalty, de
 
 
 def choose_move(board: Board, depth: int = 3, time_limit: float | None = None) -> Move | None:
-    """Return a best legal move, or None when the game is over.
+    """Return a legal book or search move, or None when the game is over.
 
     A time limit in seconds enables iterative deepening. If depth one cannot
     finish in time, return the first ordered legal move.
@@ -351,6 +382,13 @@ def choose_move(board: Board, depth: int = 3, time_limit: float | None = None) -
     moves = board.legal_moves()
     if not moves or _is_draw(board):
         return None
+
+    if board.fullmove <= 3:
+        book_moves = _opening_book().get(board.positions[-1], ())
+        if book_moves:
+            legal_book_moves = [move for move in moves if move in book_moves]
+            if legal_book_moves:
+                return choice(legal_book_moves)
 
     moves = _ordered_moves(board, moves)
     depth = max(1, depth)
@@ -376,6 +414,13 @@ def choose_move(board: Board, depth: int = 3, time_limit: float | None = None) -
 
 
 if __name__ == "__main__":
+    for line in _OPENING_LINES:
+        opening = Board()
+        for uci in line.split():
+            move = Move.from_uci(uci)
+            assert move in opening.legal_moves(), (line, uci)
+            opening.push(move)
+
     board = Board()
     squares = board.squares[:]
     positions = board.positions[:]
