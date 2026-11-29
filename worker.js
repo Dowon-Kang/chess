@@ -101,6 +101,19 @@ def analyze(uci, time_limit):
     # Judge a move in the current position BEFORE it is played (analyze_move's contract).
     return json.dumps(analyze_move(board, Move.from_uci(uci), time_limit))
 
+def analyze_at(k, time_limit):
+    # Judge the k-th move of this game for the review: rebuild the position before it
+    # on a scratch board (repetition history included) so the live game is untouched.
+    if not 0 <= k < len(played):
+        return json.dumps(None)
+    b = Board(start_fen) if start_fen else Board()
+    for m in played[:k]:
+        b.push(m)
+    try:
+        return json.dumps(analyze_move(b, played[k], time_limit))
+    except ValueError:            # the position before it was already a finished game
+        return json.dumps(None)
+
 def undo(n):
     for _ in range(min(n, len(played))):
         board.pop(); sans.pop(); played.pop()
@@ -232,6 +245,7 @@ onmessage = async ({ data }) => {
     else if (data.cmd === "hint") out = { hint: call(`hint(${+data.time || 0.5})`) };
     else if (data.cmd === "eval") out = { eval: py.runPython("evaluate_position(board)") };   // centipawns, White's view
     else if (data.cmd === "analyze") out = { analysis: call(`analyze(${q(data.uci)}, ${+data.time || 0.3})`) };
+    else if (data.cmd === "analyze_at") out = { analysis: call(`analyze_at(${data.k | 0}, ${+data.time || 0.15})`) };
     else if (data.cmd === "pgn") out = { text: py.runPython(`pgn(${q(data.white)}, ${q(data.black)})`) };
     else throw new Error("unknown command: " + data.cmd);
     postMessage({ type: "result", id: data.id, ...out });

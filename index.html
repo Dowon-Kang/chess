@@ -193,6 +193,26 @@
   .moves .nag { font-weight: 700; margin-left: 1px; }
   .moves .nag-inaccuracy { color: var(--nag-inacc); } .moves .nag-mistake { color: var(--nag-mistake); } .moves .nag-blunder { color: var(--err); }
   .moves .nag-best { color: var(--accent); }
+  /* review */
+  .review { background: var(--well); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+  .review[hidden] { display: none; }
+  .review-head { display: flex; justify-content: space-between; align-items: center; }
+  .review-head b { font-size: 15px; }
+  .review-head button { padding: 4px 9px; }
+  .progress { height: 6px; background: var(--btn); border-radius: 3px; overflow: hidden; }
+  .progress > div { height: 100%; background: var(--accent); width: 0; transition: width .15s; }
+  .summary { display: grid; grid-template-columns: auto repeat(3, minmax(0, 1fr)); gap: 2px 8px; font-size: 13px; align-items: center; }
+  .summary .h { color: var(--muted); font-size: 12px; text-align: center; }
+  .summary .c { text-align: center; font-variant-numeric: tabular-nums; }
+  .graph { width: 100%; height: 96px; display: block; cursor: pointer; border-radius: 4px; background: var(--panel); }
+  .graph .white-area { fill: #e8e8e8; } .graph .mid { stroke: var(--muted); stroke-width: .5; stroke-dasharray: 2 2; }
+  .graph .line { fill: none; stroke: var(--accent); stroke-width: 1.4; }
+  .graph .dot-mistake { fill: #d9731f; } .graph .dot-blunder { fill: #d9534f; } .graph .dot-inaccuracy { fill: #e0b84a; }
+  .graph .cursor { stroke: var(--focus); stroke-width: 1.2; }
+  .mistakes { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow-y: auto; }
+  .mistakes button { text-align: left; font-size: 13px; padding: 6px 8px; display: flex; gap: 6px; align-items: center; }
+  .mistakes .badge { font-size: 11px; }
+  .mistakes .empty { font-size: 13px; color: var(--muted); }
   /* modes: game / lesson */
   .tabs button { font-weight: 600; }
   :root:not(.mode-game) .game-only, :root:not(.mode-lesson) .lesson-only,
@@ -253,7 +273,7 @@
     .moves { height: 96px; }
     /* narrow board: the panel next to it already has "new game", keep the banner to text + close */
     .banner { padding: 6px 8px; gap: 6px; }
-    .banner .icon, .banner [data-act="new"] { display: none; }
+    .banner .icon, .banner [data-act="new"], .banner [data-act="review"] { display: none; }
     .banner .title { font-size: 14px; }
     .banner .title .score { margin-left: 4px; }
     .banner .reason { font-size: 12px; }
@@ -281,6 +301,13 @@
     </div>
     <div class="status" id="status">준비 중</div>
     <div class="coach game-only" id="coach" aria-live="polite" hidden></div>
+    <section class="review game-only" id="review" aria-labelledby="reviewTitle" hidden>
+      <div class="review-head"><b id="reviewTitle">📈 복기</b><button id="reviewClose" aria-label="복기 닫기">✕</button></div>
+      <div class="progress" id="reviewProgress" role="progressbar" aria-label="분석 진행률" aria-valuemin="0" aria-valuemax="100"><div></div></div>
+      <div class="summary" id="reviewSummary"></div>
+      <svg class="graph" id="reviewGraph" viewBox="0 0 300 96" preserveAspectRatio="none" role="img"></svg>
+      <div class="mistakes" id="reviewList" role="list" aria-label="실수 목록"></div>
+    </section>
     <div class="lesson-only" id="lessonPanel">
       <div class="lesson-head"><b id="lessonTitle"></b><span class="lesson-progress" id="lessonProgress"></span></div>
     </div>
@@ -327,7 +354,7 @@
       <button id="learnBtn" class="toggle game-only" title="내가 둔 수를 엔진이 평가해요">🎓 학습</button>
     </div>
     <div class="game-only">
-      <label>기보 <small>(수를 누르면 그 국면을 볼 수 있어요)</small></label>
+      <div class="lesson-head"><label>기보 <small>(수를 누르면 그 국면을 볼 수 있어요)</small></label><button id="reviewBtn" title="양쪽의 모든 수를 엔진이 평가해요">📈 복기</button></div>
       <div class="moves" id="moves" role="region" aria-label="기보"></div>
       <div class="seg nav">
         <button id="navFirst" title="처음 (Home)" aria-label="기보 처음으로">⏮</button><button id="navPrev" title="이전 (←)" aria-label="이전 수">◀</button><button id="navNext" title="다음 (→)" aria-label="다음 수">▶</button><button id="navLast" title="현재 국면 (End)" aria-label="현재 국면으로">⏭</button>
@@ -451,7 +478,7 @@ let skipAnim = false;       // the next move was dropped by drag-and-drop: alrea
 
 // ---- worker RPC ----
 // Bump on every release that changes worker.js, so browsers never pair a new page with a cached old worker.
-const WORKER_VERSION = "2026-11-29.4";
+const WORKER_VERSION = "2026-11-29.5";
 const worker = new Worker("worker.js?v=" + WORKER_VERSION);
 let nextId = 0; const waiting = {};
 function call(msg) {
@@ -538,6 +565,7 @@ function render() {
     squareEl(focusSq).focus({ preventScroll: true });
   renderStatus(); renderMoves(); renderCaptured();
   $("undoBtn").disabled = thinking || busy > 0 || S.sans.length === 0;
+  $("reviewBtn").disabled = S.sans.length === 0 || mode !== "game";
   const at = live ? S.sans.length : viewPly;
   $("navFirst").disabled = $("navPrev").disabled = at === 0;
   $("navNext").disabled = $("navLast").disabled = live;
@@ -546,7 +574,7 @@ function render() {
   if (analyses.length > S.sans.length) analyses.length = S.sans.length;   // undo / new game drop stale judgements
   $("hintBtn").disabled = hintBusy || !canMove() || (cur && cur.type === "reach");
   saveGame();
-  renderCoach();
+  renderCoach(); renderReview();
   afterRender(live, B);
   if (!S.over) hideBanner();
   if (mode === "lesson") { hideBanner(); renderLesson(); }
@@ -759,8 +787,9 @@ function showGameOver() {
   b.className = `banner ${r.kind} pop`;
   b.innerHTML = `<div class="icon">${r.icon}</div>` +
     `<div class="text"><div class="title">${r.title}<span class="score">${S.result}</span></div><div class="reason">${r.reason}</div></div>` +
-    `<div class="acts"><button class="primary" data-act="new">새 게임</button><button class="x" data-act="close" title="닫기" aria-label="닫기">✕</button></div>`;
+    `<div class="acts">${S.sans.length >= 1 && mode === "game" ? '<button data-act="review">📈 복기</button>' : ""}<button class="primary" data-act="new">새 게임</button><button class="x" data-act="close" title="닫기" aria-label="닫기">✕</button></div>`;
   b.querySelector('[data-act="new"]').onclick = () => { hideBanner(); newGame(); };
+  const rv = b.querySelector('[data-act="review"]'); if (rv) rv.onclick = () => { hideBanner(); openReview(); };
   b.querySelector('[data-act="close"]').onclick = hideBanner;
   b.hidden = false; document.documentElement.classList.add("has-banner");
 }
@@ -1399,6 +1428,96 @@ async function goPly(n) {
   selected = null; viewPly = n; viewFrame = fr; render();
 }
 const shownPly = () => (viewPly === null ? S.sans.length : viewPly);
+
+// ---- review: every move of the game judged by analyze_move, graph + mistake list ----
+let review = null;   // {key, results[], done, token}
+const reviewKey = () => (S.startFen || "") + "|" + (S.moves || []).join(" ");
+const clampEval = (e) => Math.max(-1000, Math.min(1000, e));      // mates pinned to the edge, as ±10 pawns
+const moverOf = (k) => ((k + (S.blackFirst ? 1 : 0)) % 2 === 0 ? "w" : "b");
+
+async function openReview() {
+  if (mode !== "game" || !S || S.sans.length < 1) return;
+  const key = reviewKey();
+  if (review && review.key === key) { $("review").hidden = false; renderReview(); return; }
+  const token = Symbol();
+  review = { key, results: new Array(S.sans.length).fill(undefined), done: 0, token };
+  $("review").hidden = false; renderReview();
+  announce(`복기를 시작해요. ${S.sans.length}수를 분석합니다`);
+  for (let k = 0; k < S.sans.length; k++) {
+    if (!review || review.token !== token) return;              // closed or replaced
+    if (analyses[k]) review.results[k] = analyses[k];            // reuse learning-mode judgements
+    else {
+      while (thinking || busy) await new Promise((r) => setTimeout(r, 100));
+      if (!review || review.token !== token || reviewKey() !== key) return;
+      try { review.results[k] = (await call({ cmd: "analyze_at", k, time: 0.15 })).analysis; } catch { review.results[k] = null; }
+    }
+    review.done = k + 1; renderReview();
+  }
+  const sum = summarize();
+  announce(`복기 완료. 백 블런더 ${sum.w.blunder}, 실수 ${sum.w.mistake}. 흑 블런더 ${sum.b.blunder}, 실수 ${sum.b.mistake}.`);
+}
+function closeReview() { review = review && { ...review, token: null }; $("review").hidden = true; }
+
+function summarize() {
+  const out = { w: { blunder: 0, mistake: 0, inaccuracy: 0 }, b: { blunder: 0, mistake: 0, inaccuracy: 0 } };
+  review.results.forEach((a, k) => { if (a && out.w[a.label] !== undefined) out[moverOf(k)][a.label]++; });
+  return out;
+}
+
+function renderReview() {
+  const box = $("review");
+  if (!review || box.hidden) return;
+  if (review.key !== reviewKey()) { closeReview(); return; }    // the game moved on: the analysis is stale
+  const n = review.results.length, pct = Math.round(100 * review.done / n);
+  $("reviewProgress").firstElementChild.style.width = pct + "%";
+  $("reviewProgress").setAttribute("aria-valuenow", pct);
+  $("reviewProgress").hidden = review.done >= n;
+  $("reviewTitle").textContent = review.done >= n ? "📈 복기" : `📈 복기 · 분석 중 ${review.done} / ${n}`;
+  const sum = summarize();
+  $("reviewSummary").innerHTML = `<span></span><span class="h">블런더</span><span class="h">실수</span><span class="h">부정확</span>` +
+    ["w", "b"].map((c) => `<span>${c === "w" ? "백" : "흑"}${c === myColor ? " (나)" : ""}</span>` +
+      `<span class="c">${sum[c].blunder}</span><span class="c">${sum[c].mistake}</span><span class="c">${sum[c].inaccuracy}</span>`).join("");
+  drawGraph();
+  const list = $("reviewList");
+  const bad = review.results.map((a, k) => ({ a, k })).filter(({ a }) => a && ["blunder", "mistake", "inaccuracy"].includes(a.label));
+  list.innerHTML = bad.length ? bad.map(({ a, k }) => {
+    const mate = (a.reasons || []).includes("allows_mate") ? " · 메이트 허용" : (a.reasons || []).includes("misses_mate") ? " · 메이트 놓침" : "";
+    return `<button role="listitem" data-k="${k}"><span class="badge lb-${a.label}">${LABEL_KO[a.label]}</span>` +
+      `<span>${moveLabelAt(k)} ${S.sans[k]}${NAG[a.label]} → <b>${a.best_san}</b>${mate}</span></button>`;
+  }).join("") : `<span class="empty">${review.done >= n ? "큰 실수가 없었어요!" : "분석 중…"}</span>`;
+  list.querySelectorAll("button").forEach((btn) => btn.onclick = () => {
+    const k = +btn.dataset.k; betterArrow = { ply: k, uci: review.results[k].best }; goPly(k);
+  });
+}
+
+function drawGraph() {
+  const svg = $("reviewGraph"), n = review.results.length, W = 300, H = 96;
+  const evals = [];                                  // evals[p] = eval after p plies (White's view)
+  const first = review.results.find((a) => a);
+  evals[0] = first ? clampEval(first.eval_before) : 0;
+  review.results.forEach((a, k) => { evals[k + 1] = a ? clampEval(a.eval_after) : evals[k]; });
+  const x = (p) => (n ? (p / n) * W : 0), y = (e) => H / 2 - (e / 1000) * (H / 2 - 4);
+  const upto = review.done;
+  const pts = evals.slice(0, upto + 1).map((e, p) => `${x(p).toFixed(1)},${y(e).toFixed(1)}`);
+  const area = pts.length > 1 ? `<path class="white-area" d="M0,${H} L${pts.join(" L")} L${x(upto).toFixed(1)},${H} Z" opacity=".16"/>` : "";
+  const dots = review.results.slice(0, upto).map((a, k) => a && ["blunder", "mistake", "inaccuracy"].includes(a.label)
+    ? `<circle class="dot-${a.label}" cx="${x(k + 1).toFixed(1)}" cy="${y(evals[k + 1]).toFixed(1)}" r="2.6"/>` : "").join("");
+  const cur = viewPly === null ? S.sans.length : viewPly;
+  svg.innerHTML = area + `<line class="mid" x1="0" y1="${H / 2}" x2="${W}" y2="${H / 2}"/>` +
+    (pts.length > 1 ? `<polyline class="line" points="${pts.join(" ")}"/>` : "") + dots +
+    `<line class="cursor" x1="${x(cur)}" y1="0" x2="${x(cur)}" y2="${H}"/>`;
+  const fmt = (e) => Math.abs(e) >= 1000 ? (e > 0 ? "백 메이트" : "흑 메이트") : (e >= 0 ? "+" : "−") + (Math.abs(e) / 100).toFixed(1);
+  svg.setAttribute("aria-label", `평가 그래프 (백 기준). 시작 ${fmt(evals[0])}, 지금까지 ${fmt(evals[upto])}`);
+}
+
+$("reviewBtn").onclick = openReview;
+$("reviewClose").onclick = closeReview;
+$("reviewGraph").addEventListener("click", (e) => {
+  if (!review) return;
+  const r = e.currentTarget.getBoundingClientRect();
+  const p = Math.round(((e.clientX - r.left) / r.width) * review.results.length);
+  betterArrow = null; goPly(p);
+});
 $("moves").addEventListener("click", (e) => {
   const t = e.target.closest("[data-ply]"); if (t) goPly(+t.dataset.ply);
 });
