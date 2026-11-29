@@ -438,6 +438,7 @@
     </section>
     <section class="card puzzle-only">
       <button id="dailyBtn" class="daily">📅 오늘의 퍼즐</button>
+      <button id="mineBtn" class="daily">📝 내 실수 퍼즐</button>
       <div class="streak" id="puzzleStreak" aria-live="polite"></div>
       <div class="pfilter">
         <label>난이도 <select id="puzzleLevel"><option value="">전체</option><option>입문</option><option>초급</option><option>중급</option></select></label>
@@ -821,7 +822,8 @@ function renderStatus() {
   }
   statusEl.classList.toggle("over", S.over && viewPly === null);
   if (viewPly !== null) {
-    statusEl.textContent = viewPly === 0 ? "기보 보기: 시작 국면 (⏭로 현재 국면)" : `기보 보기: ${moveLabel(viewPly - 1)} 뒤 (⏭로 현재 국면)`;
+    statusEl.textContent = pvPlay ? `수순 재생 중 (${Math.max(0, pvPlay.i + 1)}/${pvPlay.frames.length})${pvPlay.done ? " · 끝 (⏭로 현재 국면)" : ""}`
+      : viewPly === 0 ? "기보 보기: 시작 국면 (⏭로 현재 국면)" : `기보 보기: ${moveLabel(viewPly - 1)} 뒤 (⏭로 현재 국면)`;
     return;
   }
   if (S.over) statusEl.textContent = outcomeKo();
@@ -1089,7 +1091,7 @@ async function playMove(uci) {
     if (retry && a && !retryFound(a, uci)) return retryMiss(a, uci);   // retry: a weak try is not played
     if (a) {
       if (retry) { a.retried = retry.tries + 1; a.revealed = retry.revealed; retry = null; hint = null; }
-      if (!a.retried) countMistake(a);
+      if (!a.retried) { countMistake(a); saveMyMistake(a, uci); }
       analyses[k] = a; coachPly = k;
     } else { $("coach").hidden = true; retry = null; }
   }
@@ -1098,7 +1100,7 @@ async function playMove(uci) {
   render();
   if (a && a.retried) announce(`찾았어요! ${S.sans[k]}. ${a.praise || ""}`);
   if (mode === "lesson") { await lessonAfterMove(uci); return; }
-  if (mode === "puzzle") { await puzzleAfterMove(uci); return; }
+  if (mode === "puzzle") { await (puzzle && puzzle.mine ? mineAfterMove(uci) : puzzleAfterMove(uci)); return; }
   if (flushRestart()) return;
   await maybeAI();
 }
@@ -1379,6 +1381,95 @@ function setPuzzleFilter() {
 }
 $("puzzleLevel").value = pfilter.level; $("puzzleCat").value = pfilter.cat;
 $("puzzleLevel").onchange = $("puzzleCat").onchange = setPuzzleFilter;
+// ---- 내 실수 퍼즐: positions you got wrong in learning mode, spaced repetition ----
+const MINE_KEY = "chess.mymistakes", MINE_STEPS = [3, 7];   // right: +3 days, then +7 days, then mastered; wrong: tomorrow
+const dayAdd = (s, n) => { const [y, m, d] = s.split("-").map(Number); return ymd(new Date(y, m - 1, d + n)); };
+const minesAll = () => readJSON(MINE_KEY, []);
+const minesDue = () => minesAll().filter((x) => !x.mastered && x.due <= today());
+function saveMyMistake(a, uci) {
+  if (!["mistake", "blunder"].includes(a.label) || !a.best || mode !== "game") return;
+  const list = minesAll(), fen = S.fen;                   // called before the move is played: the position you erred in
+  if (list.some((x) => x.fen === fen)) return;
+  list.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), fen, best: a.best, bestSan: a.best_san,
+    played: uci, label: a.label, reasons: a.reasons || [], box: 0, due: today(), added: today() });
+  writeJSON(MINE_KEY, list.slice(-100));
+}
+function renderMineBtn() {
+  const due = minesDue().length, total = minesAll().filter((x) => !x.mastered).length, b = $("mineBtn");
+  b.textContent = due ? `📝 내 실수 복습 · 오늘 ${due}개` : total ? `📝 내 실수 ${total}개 · 오늘은 복습 끝` : "📝 내 실수 퍼즐 (학습 모드 실수가 모여요)";
+  b.disabled = !due && !(puzzle && puzzle.mine);
+}
+async function startMine(id) {
+  if (thinking || busy) return;
+  const item = minesAll().find((x) => x.id === id); if (!item) return;
+  S = (await call({ cmd: "new", fen: item.fen })).state;
+  myColor = S.turn; flipped = false;
+  puzzle = { mine: item, idx: -1, k: 0, status: "play", hints: 0, msg: "" };
+  selected = null; hint = null; gameOverShown = true; resetReplay(); gameNo++;
+  render(); clearThink();
+  announce(`내 실수 복습. ${myColor === "w" ? "백" : "흑"} 차례. 대국에서 실수했던 국면이에요. 더 나은 수를 찾으세요.`);
+}
+function nextMine() {
+  const due = minesDue().filter((x) => !puzzle || !puzzle.mine || x.id !== puzzle.mine.id);
+  if (due.length) return startMine(due[0].id);
+  toast("오늘 복습할 실수를 모두 끝냈어요! 🎉");
+  const k = nextPuzzle(-1, true); startPuzzle(k < 0 ? 0 : k);
+}
+function scheduleMine(id, right) {
+  const list = minesAll(), x = list.find((y) => y.id === id); if (!x) return null;
+  x.last = today();
+  if (right) { if (x.box >= MINE_STEPS.length) x.mastered = true; else { x.due = dayAdd(today(), MINE_STEPS[x.box]); x.box++; } }
+  else { x.box = 0; x.due = dayAdd(today(), 1); }
+  writeJSON(MINE_KEY, list); return x;
+}
+async function mineAfterMove(uci) {
+  const m = puzzle.mine;
+  if (puzzle.status !== "play") return;
+  let a = null;
+  if (uci !== m.best) {                       // judge alternatives with the engine (the move is already on the board)
+    S = (await call({ cmd: "undo", n: 1 })).state;
+    try { a = (await call({ cmd: "analyze", uci, time: 0.3 })).analysis; } catch {}
+    S = (await call({ cmd: "play", uci })).state;
+  }
+  const right = uci === m.best || (a && (a.label === "best" || a.label === "good"));
+  if (right) {
+    const x = scheduleMine(m.id, !puzzle.hints && !puzzle.missed);
+    puzzle.status = "solved";
+    puzzle.msg = puzzle.hints || puzzle.missed ? "찾았어요. 힌트·오답이 있었으니 내일 다시 나와요."
+      : x && x.mastered ? "완벽해요! 이 실수는 이제 졸업이에요 🎓" : `정답이에요! ${x ? MINE_STEPS[x.box - 1] : ""}일 뒤에 다시 확인해요.`;
+    playSound("win"); announce(puzzle.msg); render(); return;
+  }
+  if (!puzzle.missed) scheduleMine(m.id, false);
+  puzzle.missed = true; puzzle.status = "wrong";
+  puzzle.msg = `아직이에요${a ? ` (${LABEL_KO[a.label]})` : ""}. 다시 찾아보세요. 이 문제는 내일 다시 나와요.`;
+  playSound("loss"); announce(puzzle.msg); render();
+  await new Promise((r) => setTimeout(r, 900));
+  if (!puzzle || puzzle.mine !== m) return;
+  S = (await call({ cmd: "undo", n: 1 })).state;
+  puzzle.status = "play"; selected = null; render();
+}
+function mineHint() {
+  if (!puzzle || puzzle.status !== "play") return;
+  puzzle.hints++; const u = puzzle.mine.best;
+  hint = { uci: u, san: "", fen: S.fen, fromOnly: puzzle.hints === 1 };
+  announce(puzzle.hints === 1 ? `${u.slice(0, 2)}의 기물을 움직여 보세요` : `정답: ${puzzle.mine.bestSan}`); render();
+}
+function renderMine() {
+  const m = puzzle.mine, due = minesDue();
+  $("puzzleTitle").textContent = "📝 내 실수 복습";
+  $("puzzleProgress").textContent = `오늘 남은 ${due.filter((x) => x.id !== m.id || puzzle.status !== "solved").length}개`;
+  const t = $("puzzleText");
+  t.className = "puzzle-only lesson-text" + (puzzle.status === "solved" ? " done" : puzzle.status === "wrong" ? " fail" : "");
+  const why = m.reasons.length ? ` (${REASON_KO[m.reasons[0]] || ""})` : "";
+  t.textContent = puzzle.status === "play" ? `${myColor === "w" ? "백" : "흑"} 차례 · 대국에서 ${LABEL_KO[m.label]}를 했던 국면이에요${why}. 더 나은 수를 찾으세요.` : puzzle.msg;
+  $("puzzleHint").disabled = puzzle.status !== "play" || thinking || busy;
+  $("puzzleHint").textContent = puzzle.hints ? "💡 정답 보기" : "💡 힌트";
+  $("puzzleNext").textContent = due.some((x) => x.id !== m.id) ? "다음 복습 ▶" : "퍼즐로 ▶";
+  $("puzzleGrid").querySelectorAll("button").forEach((b) => b.setAttribute("aria-current", false));
+  renderStreak();
+}
+$("mineBtn") && ($("mineBtn").onclick = () => { const d = minesDue(); if (d.length) startMine(d[0].id); });
+
 // ---- daily puzzle + streaks ----
 const DAILY_KEY = "chess.daily", STREAK_KEY = "chess.streak";
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -1429,7 +1520,10 @@ async function startPuzzle(i, daily = false) {
 }
 
 function renderPuzzle() {
+  renderMineBtn();
   if (!puzzle) return;
+  if (puzzle.mine) return renderMine();
+  $("puzzleNext").textContent = "다음 ▶";
   const q = PUZZLES[puzzle.idx], solved = puzzlesSolved();
   $("puzzleTitle").textContent = `${puzzle.daily ? "📅 " : ""}퍼즐 ${puzzle.idx + 1} · ${q.theme}`;
   renderStreak();
@@ -1512,6 +1606,7 @@ function puzzleSolved() {
   playSound("win"); announce(`정답이에요! ${S.sans.join(" ")}`); render();
 }
 async function puzzleHint() {
+  if (puzzle && puzzle.mine) return mineHint();
   if (!puzzle || puzzle.status !== "play" || busy || thinking) return;
   let u = expectedMove();
   if (!u) {                       // off the model line (an accepted alternative): ask the engine
@@ -1523,8 +1618,8 @@ async function puzzleHint() {
   announce(puzzle.hints === 1 ? `${u.slice(0, 2)}의 기물을 움직여 보세요` : `정답: ${u.slice(0, 2)}에서 ${u.slice(2, 4)}`);
   render();
 }
-$("puzzleRetry").onclick = () => puzzle && startPuzzle(puzzle.idx);
-$("puzzleNext").onclick = () => { if (!puzzle) return; const k = nextPuzzle(puzzle.idx, false); startPuzzle(k < 0 ? (puzzle.idx + 1) % PUZZLES.length : k); };
+$("puzzleRetry").onclick = () => puzzle && (puzzle.mine ? startMine(puzzle.mine.id) : startPuzzle(puzzle.idx));
+$("puzzleNext").onclick = () => { if (!puzzle) return; if (puzzle.mine) return nextMine(); const k = nextPuzzle(puzzle.idx, false); startPuzzle(k < 0 ? (puzzle.idx + 1) % PUZZLES.length : k); };
 $("puzzleHint").onclick = puzzleHint;
 
 // ---- hint ----
