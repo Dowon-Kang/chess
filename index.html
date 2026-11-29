@@ -176,7 +176,13 @@
   .toggle.off { opacity: .55; }
   /* modes: game / lesson */
   .tabs button { font-weight: 600; }
-  :root.mode-lesson .game-only, :root.mode-game .lesson-only { display: none !important; }
+  :root:not(.mode-game) .game-only, :root:not(.mode-lesson) .lesson-only,
+  :root:not(.mode-puzzle) .puzzle-only, :root.mode-puzzle .no-puzzle { display: none !important; }
+  .puzzle-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
+  .puzzle-grid button { padding: 6px 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .puzzle-grid button.solved { background: var(--accent-fill); color: var(--on-accent); }
+  .puzzle-grid button.helped { box-shadow: inset 0 -3px 0 #e0a800; }
+  .puzzle-grid button[aria-current="true"] { outline: 2px solid var(--focus); outline-offset: 1px; }
   .lesson-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
   .lesson-head b { font-size: 17px; }
   .lesson-progress { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -185,7 +191,7 @@
   .lesson-text.fail { color: var(--err); font-weight: 600; }
   .lesson-list { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
   .lesson-list button { text-align: left; font-size: 13px; padding: 7px 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  :root.mode-lesson .captured { visibility: hidden; }   /* material balance means nothing in a lesson */
+  :root.mode-lesson .captured, :root.mode-puzzle .captured { visibility: hidden; }   /* material balance means nothing in a lesson */
   .lesson-list button[aria-current="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
   .lesson-list .chk { color: var(--accent); font-weight: 700; margin-right: 4px; }
   .sq.goal { box-shadow: inset 0 0 0 4px #e0a800; }
@@ -252,7 +258,7 @@
   <div class="panel">
     <h1>♟ Chess</h1>
     <div class="seg tabs" id="modeSeg" role="group" aria-label="모드">
-      <button data-m="game" class="on" aria-pressed="true">♟ 대국</button><button data-m="lesson" aria-pressed="false">📘 레슨</button>
+      <button data-m="game" class="on" aria-pressed="true">♟ 대국</button><button data-m="lesson" aria-pressed="false">📘 레슨</button><button data-m="puzzle" aria-pressed="false">🧩 퍼즐</button>
     </div>
     <div class="status" id="status">준비 중</div>
     <div class="lesson-only" id="lessonPanel">
@@ -261,6 +267,17 @@
     <p class="lesson-only lesson-text" id="lessonText" aria-live="polite"></p>
     <div class="seg lesson-only">
       <button id="lessonRetry">↺ 다시 하기</button><button id="lessonNext" class="primary">다음 레슨 ▶</button>
+    </div>
+    <div class="puzzle-only">
+      <div class="lesson-head"><b id="puzzleTitle"></b><span class="lesson-progress" id="puzzleProgress"></span></div>
+    </div>
+    <p class="puzzle-only lesson-text" id="puzzleText" aria-live="polite"></p>
+    <div class="seg puzzle-only">
+      <button id="puzzleRetry">↺ 다시</button><button id="puzzleHint">💡 힌트</button><button id="puzzleNext" class="primary">다음 ▶</button>
+    </div>
+    <div class="puzzle-only">
+      <label>퍼즐 목록 <small>(초록: 풂, 노란 줄: 힌트 사용)</small></label>
+      <div class="puzzle-grid" id="puzzleGrid"></div>
     </div>
     <div class="lesson-only">
       <label>레슨 목록</label>
@@ -281,7 +298,7 @@
     <div class="seg">
       <button class="primary game-only" id="newBtn">새 게임</button>
       <button id="undoBtn" class="game-only">무르기</button>
-      <button id="hintBtn" title="추천 수 보기 (0.5초 계산)">💡 힌트</button>
+      <button id="hintBtn" class="no-puzzle" title="추천 수 보기 (0.5초 계산)">💡 힌트</button>
       <button id="flipBtn" title="보드 뒤집기" aria-label="보드 뒤집기">⇅</button>
     </div>
     <div class="seg">
@@ -307,6 +324,28 @@
   </div>
 </div>
 <div class="toast" id="toast"></div>
+<script type="application/json" id="puzzleData">[
+  {"id": "p01", "theme": "백랭크 메이트", "fen": "6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1", "kind": "mate1", "sol": ["e1e8"], "accept": ["e1e8"]},
+  {"id": "p02", "theme": "스머더드 메이트", "fen": "6rk/6pp/8/6N1/8/8/8/6K1 w - - 0 1", "kind": "mate1", "sol": ["g5f7"], "accept": ["g5f7"]},
+  {"id": "p03", "theme": "스콜라 메이트", "fen": "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4", "kind": "mate1", "sol": ["h5f7"], "accept": ["h5f7"]},
+  {"id": "p04", "theme": "퀸과 킹", "fen": "7k/8/6K1/8/8/8/Q7/8 w - - 0 1", "kind": "mate1", "sol": ["a2a8"], "accept": ["a2a8"]},
+  {"id": "p05", "theme": "두 룩", "fen": "k7/7R/8/8/8/8/8/6RK w - - 0 1", "kind": "mate1", "sol": ["g1g8"], "accept": ["g1g8"]},
+  {"id": "p06", "theme": "아라비안 메이트", "fen": "7k/R7/5N2/8/8/8/8/K7 w - - 0 1", "kind": "mate1", "sol": ["a7h7"], "accept": ["a7h7"]},
+  {"id": "p07", "theme": "바보의 메이트 (흑)", "fen": "rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq g3 0 2", "kind": "mate1", "sol": ["d8h4"], "accept": ["d8h4"]},
+  {"id": "p08", "theme": "견장 메이트", "fen": "3rkr2/8/8/8/8/7Q/8/6K1 w - - 0 1", "kind": "mate1", "sol": ["h3e6"], "accept": ["h3e6"]},
+  {"id": "p11", "theme": "퀸 사이드 메이트", "fen": "k7/8/1K6/8/8/8/7Q/8 w - - 0 1", "kind": "mate1", "sol": ["h2h8"], "accept": ["h2h8"]},
+  {"id": "p12", "theme": "비숍과 퀸", "fen": "6k1/5p1p/6p1/8/8/8/1B3PPP/3Q2K1 w - - 0 1", "kind": "mate1", "sol": ["d1d8"], "accept": ["d1d8"]},
+  {"id": "p13", "theme": "흑의 백랭크", "fen": "4r1k1/5ppp/8/8/8/8/5PPP/6K1 b - - 0 1", "kind": "mate1", "sol": ["e8e1"], "accept": ["e8e1"]},
+  {"id": "p14", "theme": "룩과 킹", "fen": "5k2/8/5K2/8/8/8/8/7R w - - 0 1", "kind": "mate1", "sol": ["h1h8"], "accept": ["h1h8"]},
+  {"id": "t01", "theme": "나이트 포크", "fen": "r3k3/pp6/8/3N4/8/8/PP6/4K3 w - - 0 1", "kind": "tactic", "sol": ["d5c7", "e8d8", "c7a8"], "accept": ["d5c7"], "steps": 2, "target": 106, "gain": 500},
+  {"id": "t02", "theme": "스큐어", "fen": "8/7p/8/3k3q/8/8/6PP/R5K1 w - - 0 1", "kind": "tactic", "sol": ["a1a5", "d5e4", "a5h5"], "accept": ["a1a5"], "steps": 2, "target": 542, "gain": 900},
+  {"id": "t03", "theme": "퀸 포크", "fen": "r3k3/5pp1/8/8/8/8/2Q2PP1/4K3 w - - 0 1", "kind": "tactic", "sol": ["c2e4", "e8d8", "e4a8"], "accept": ["c2c6", "c2e4"], "steps": 2, "target": 757, "gain": 500},
+  {"id": "t04", "theme": "디스커버드 체크", "fen": "3k4/pp6/8/8/1q6/8/PP1B4/3RK3 w - - 0 1", "kind": "tactic", "sol": ["d2b4"], "accept": ["d2b4", "d2c3"], "steps": 1, "target": 768, "gain": 900},
+  {"id": "t05", "theme": "나이트 포크 (흑)", "fen": "4k3/pp6/8/8/3n4/8/1P3P2/Q3K3 b - - 0 1", "kind": "tactic", "sol": ["d4c2", "e1d1", "c2a1"], "accept": ["d4c2"], "steps": 2, "target": 130, "gain": 900},
+  {"id": "t06", "theme": "비숍 스큐어 (흑)", "fen": "4k3/pp6/8/8/8/5b2/2K2PP1/1Q6 b - - 0 1", "kind": "tactic", "sol": ["f3e4", "c2c3", "e4b1"], "accept": ["f3e4"], "steps": 2, "target": -122, "gain": 900},
+  {"id": "p09", "theme": "퀸 희생 스머더드", "fen": "5r1k/6pp/7N/8/8/8/Q7/6K1 w - - 0 1", "kind": "mate2", "sol": ["a2g8", "f8g8", "h6f7"], "accept": ["a2g8"]},
+  {"id": "p10", "theme": "룩 사다리", "fen": "7k/8/8/8/8/8/1R6/R5K1 w - - 0 1", "kind": "mate2", "sol": ["b2b7"], "accept": ["a1a7", "b2b7"]}
+]</script>
 <script type="application/json" id="lessonData">[
   {"id": "rook", "type": "reach", "title": "룩", "fen": "8/8/4k3/8/3R4/8/8/1K6 w - - 0 1", "piece": "d4", "targets": ["d8", "h8", "h1"],
    "text": "룩은 가로·세로로 원하는 만큼 곧게 움직여요. 다른 기물을 뛰어넘을 수는 없어요. 별(★) 칸을 차례로 찾아가세요.",
@@ -391,7 +430,7 @@ let skipAnim = false;       // the next move was dropped by drag-and-drop: alrea
 
 // ---- worker RPC ----
 // Bump on every release that changes worker.js, so browsers never pair a new page with a cached old worker.
-const WORKER_VERSION = "2026-11-29.2";
+const WORKER_VERSION = "2026-11-29.3";
 const worker = new Worker("worker.js?v=" + WORKER_VERSION);
 let nextId = 0; const waiting = {};
 function call(msg) {
@@ -435,7 +474,7 @@ function render() {
   const kingInCheck = B.check ? B.squares.indexOf(B.turn === "w" ? "K" : "k") : -1;
   const showHint = live && hint && hint.fen === S.fen;
   if (live && hint && hint.fen !== S.fen) hint = null;   // the game moved on: drop the stale hint
-  const hintSqs = showHint ? [sqIdx(hint.uci.slice(0, 2)), sqIdx(hint.uci.slice(2, 4))] : [];
+  const hintSqs = showHint ? (hint.fromOnly ? [sqIdx(hint.uci.slice(0, 2))] : [sqIdx(hint.uci.slice(0, 2)), sqIdx(hint.uci.slice(2, 4))]) : [];
   const cur = mode === "lesson" && lesson ? LESSONS[lesson.idx] : null;
   const goalSq = cur && cur.type === "reach" && lesson.status === "play" ? sqIdx(cur.targets[lesson.t]) : -1;
 
@@ -481,12 +520,13 @@ function render() {
   const at = live ? S.sans.length : viewPly;
   $("navFirst").disabled = $("navPrev").disabled = at === 0;
   $("navNext").disabled = $("navLast").disabled = live;
-  drawArrow(showHint ? hintSqs : null);
+  drawArrow(showHint && hintSqs.length === 2 ? hintSqs : null);
   $("hintBtn").disabled = hintBusy || !canMove() || (cur && cur.type === "reach");
   saveGame();
   afterRender(live, B);
   if (!S.over) hideBanner();
   if (mode === "lesson") { hideBanner(); renderLesson(); }
+  else if (mode === "puzzle") { hideBanner(); renderPuzzle(); }
   else if (S.over && !thinking && !gameOverShown) { gameOverShown = true; showGameOver(); }
 }
 
@@ -596,6 +636,12 @@ function outcomeKo() {
 }
 
 function renderStatus() {
+  if (mode === "puzzle" && puzzle) {
+    statusEl.classList.toggle("over", puzzle.status === "solved");
+    statusEl.textContent = puzzle.status === "solved" ? "정답! ✓" : puzzle.status === "wrong" ? "아쉬워요!" :
+      thinking ? "상대가 응수하는 중…" : `${myColor === "w" ? "백" : "흑"} 차례`;
+    return;
+  }
   if (mode === "lesson" && lesson) {
     const L = LESSONS[lesson.idx];
     statusEl.classList.toggle("over", lesson.status === "done");
@@ -699,7 +745,7 @@ function toast(msg) {
 }
 
 // ---- interaction ----
-const canMove = () => S && (mode === "game" || (lesson && lesson.status === "play")) && viewPly === null && !thinking && !busy && !promoResolve && (!S.over || practicing()) && S.turn === myColor;
+const canMove = () => S && (mode === "game" || (mode === "lesson" && lesson && lesson.status === "play") || (mode === "puzzle" && puzzle && puzzle.status === "play")) && viewPly === null && !thinking && !busy && !promoResolve && (!S.over || practicing()) && S.turn === myColor;
 // Move-practice positions like K+B vs K are 'insufficient material' draws for the engine;
 // that does not matter when you are only practising how a piece moves.
 function practicing() { return mode === "lesson" && !!lesson && LESSONS[lesson.idx].type === "reach"; }
@@ -863,6 +909,7 @@ function flushRestart() {
 async function playMove(uci) {
   S = (await call({ cmd: "play", uci })).state; render();
   if (mode === "lesson") { await lessonAfterMove(uci); return; }
+  if (mode === "puzzle") { await puzzleAfterMove(uci); return; }
   if (flushRestart()) return;
   await maybeAI();
 }
@@ -942,14 +989,19 @@ async function setMode(m) {
   if (thinking || busy) { toast("AI 수가 끝난 뒤에 바꿔 주세요"); return; }
   cancelPromotion(); hint = null; selected = null;
   document.querySelectorAll("#modeSeg button").forEach((b) => { const on = b.dataset.m === m; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
-  document.documentElement.classList.toggle("mode-lesson", m === "lesson");
-  document.documentElement.classList.toggle("mode-game", m === "game");
+  for (const x of ["game", "lesson", "puzzle"]) document.documentElement.classList.toggle("mode-" + x, m === x);
+  if (mode === "game") gameColor = myColor;          // remember your game colour only when leaving the game
+  lesson = null; puzzle = null;
   if (m === "lesson") {
-    gameColor = myColor; mode = "lesson"; myColor = "w";
+    mode = "lesson"; myColor = "w";
     const done = lessonsDone(), next = LESSONS.findIndex((L) => !done.includes(L.id));
     await startLesson(next < 0 ? 0 : next);
+  } else if (m === "puzzle") {
+    mode = "puzzle";
+    const solved = puzzlesSolved(), next = PUZZLES.findIndex((q) => !solved[q.id]);
+    await startPuzzle(next < 0 ? 0 : next);
   } else {
-    mode = "game"; lesson = null; myColor = pendingColor = gameColor || myColor;
+    mode = "game"; myColor = pendingColor = gameColor || myColor;
     if (!(await restoreSaved())) {           // no saved game: a fresh one in your colour
       S = (await call({ cmd: "new" })).state;
       selected = null; gameOverShown = false; resetReplay(); gameNo++;
@@ -1037,6 +1089,120 @@ function lessonFail(msg) { lesson.status = "fail"; lesson.msg = msg; playSound("
 document.querySelectorAll("#modeSeg button").forEach((b) => b.onclick = () => setMode(b.dataset.m));
 $("lessonRetry").onclick = () => lesson && startLesson(lesson.idx);
 $("lessonNext").onclick = () => { if (!lesson) return; if (lesson.idx < LESSONS.length - 1) startLesson(lesson.idx + 1); else setMode("game"); };
+
+// ---- puzzles (answers verified offline with the engine; equivalent winning moves are accepted) ----
+const PUZZLES = JSON.parse($("puzzleData").textContent);
+const PUZZLE_KEY = "chess.puzzles";
+let puzzle = null;          // {idx, k (user moves made), status: "play" | "wrong" | "solved", hints, startMat}
+const puzzlesSolved = () => { try { return JSON.parse(localStorage.getItem(PUZZLE_KEY) || "{}"); } catch { return {}; } };
+const PVAL = { p: 100, n: 300, b: 300, r: 500, q: 900, k: 0 };
+const materialFor = (c) => S.squares.reduce((m, p) => p ? m + (isWhite(p) === (c === "w") ? 1 : -1) * PVAL[p.toLowerCase()] : m, 0);
+const puzzleGoal = (q) => q.kind === "mate1" ? "1수 만에 체크메이트하세요" : q.kind === "mate2" ? "2수 만에 체크메이트하세요 (상대 응수 포함)"
+  : "기물 이득을 보는 수를 찾으세요" + (q.steps > 1 ? ` (${q.steps}수)` : "");
+
+async function startPuzzle(i) {
+  if (thinking || busy) return;
+  const q = PUZZLES[i];
+  S = (await call({ cmd: "new", fen: q.fen })).state;
+  myColor = S.turn; flipped = false;
+  puzzle = { idx: i, k: 0, status: "play", hints: 0, msg: "", startMat: materialFor(S.turn) };
+  selected = null; hint = null; gameOverShown = true; resetReplay(); gameNo++;
+  render(); clearThink();
+  announce(`퍼즐 ${i + 1}. ${q.theme}. ${myColor === "w" ? "백" : "흑"} 차례. ${puzzleGoal(q)}`);
+}
+
+function renderPuzzle() {
+  if (!puzzle) return;
+  const q = PUZZLES[puzzle.idx], solved = puzzlesSolved();
+  $("puzzleTitle").textContent = `퍼즐 ${puzzle.idx + 1} · ${q.theme}`;
+  $("puzzleProgress").textContent = `푼 퍼즐 ${Object.keys(solved).length} / ${PUZZLES.length}`;
+  const t = $("puzzleText");
+  t.className = "puzzle-only lesson-text" + (puzzle.status === "solved" ? " done" : puzzle.status === "wrong" ? " fail" : "");
+  t.textContent = puzzle.status === "solved" ? `정답이에요! 수순: ${S.sans.join(" ")}` + (puzzle.hints ? " (힌트 사용)" : "")
+    : puzzle.status === "wrong" ? puzzle.msg : `${myColor === "w" ? "백" : "흑"} 차례 · ${puzzleGoal(q)}`;
+  $("puzzleHint").disabled = puzzle.status !== "play" || thinking || busy;
+  $("puzzleHint").textContent = puzzle.hints ? "💡 정답 보기" : "💡 힌트";
+  const grid = $("puzzleGrid");
+  if (grid.childElementCount !== PUZZLES.length) {
+    grid.innerHTML = PUZZLES.map((x, k) => `<button data-k="${k}">${k + 1}</button>`).join("");
+    grid.querySelectorAll("button").forEach((b) => b.onclick = () => startPuzzle(+b.dataset.k));
+  }
+  grid.querySelectorAll("button").forEach((b, k) => {
+    const r = solved[PUZZLES[k].id];
+    b.className = r ? (r.clean ? "solved" : "solved helped") : "";
+    b.setAttribute("aria-label", `퍼즐 ${k + 1}, ${PUZZLES[k].theme}${r ? (r.clean ? ", 풂" : ", 힌트로 풂") : ""}`);
+    b.setAttribute("aria-current", k === puzzle.idx);
+  });
+}
+
+// The move the puzzle expects now (for hints): the model line while on it, else an accepted move.
+function expectedMove() {
+  const q = PUZZLES[puzzle.idx];
+  const onLine = S.sans.length === 0 || (S.moves || []).every((u, j) => u === q.sol[j]);
+  if (onLine && q.sol[S.sans.length]) return q.sol[S.sans.length];
+  return puzzle.k === 0 ? q.accept[0] : null;
+}
+
+async function puzzleAfterMove(uci) {
+  const q = PUZZLES[puzzle.idx];
+  const k = puzzle.k;                                   // index of this user move within the puzzle
+  const isMate = S.over && S.outcome.endsWith("checkmate");
+  let ok, last;
+  if (q.kind === "mate1") { ok = isMate; last = true; }
+  else if (q.kind === "mate2") { ok = k === 0 ? q.accept.includes(uci) : isMate; last = k === 1 || isMate; }
+  else {
+    last = k === q.steps - 1;
+    if (k === 0 && !q.accept.includes(uci)) ok = false;
+    else if (!last || q.steps === 1) ok = true;          // single-move tactics: the accepted set is the verdict
+    else {                                                // final move: real material gain + engine evaluation
+      const gain = materialFor(myColor) - puzzle.startMat;
+      const ev = (await call({ cmd: "eval" })).eval * (myColor === "w" ? 1 : -1);
+      ok = gain >= q.gain - 100 && ev >= q.target;
+    }
+  }
+  if (!ok) return puzzleWrong(q, k);
+  puzzle.k++;
+  if (last) return puzzleSolved();
+  // opponent's reply: the model line when you followed it, otherwise the engine's best defence
+  const reply = (S.moves || []).every((u, j) => u === q.sol[j]) ? q.sol[S.sans.length] : null;
+  thinking = true; render();
+  await new Promise((r) => setTimeout(r, 350));
+  try {
+    S = reply ? (await call({ cmd: "play", uci: reply })).state : (await call({ cmd: "ai", depth: 12, time: 0.5 })).state;
+  } finally { thinking = false; }
+  hint = null; render();
+}
+async function puzzleWrong(q, k) {
+  puzzle.status = "wrong";
+  puzzle.msg = q.kind.startsWith("mate") && k === (q.kind === "mate1" ? 0 : 1) ? "체크메이트가 아니에요. 다른 수를 찾아보세요!" :
+               k === 0 ? "그 수는 정답이 아니에요. 상대의 기물이나 킹을 동시에 노리는 수를 찾아보세요!" : "아직 이득이 충분하지 않아요. 다시 생각해 보세요!";
+  playSound("loss"); announce(puzzle.msg); render();
+  await new Promise((r) => setTimeout(r, 700));
+  S = (await call({ cmd: "undo", n: 1 })).state;          // take the wrong move back and try again
+  puzzle.status = "play"; selected = null; render();
+}
+function puzzleSolved() {
+  puzzle.status = "solved"; hint = null;
+  const solved = puzzlesSolved(), id = PUZZLES[puzzle.idx].id;
+  solved[id] = { clean: !puzzle.hints || !!(solved[id] && solved[id].clean) };   // one clean solve is kept
+  try { localStorage.setItem(PUZZLE_KEY, JSON.stringify(solved)); } catch {}
+  playSound("win"); announce(`정답이에요! ${S.sans.join(" ")}`); render();
+}
+async function puzzleHint() {
+  if (!puzzle || puzzle.status !== "play" || busy || thinking) return;
+  let u = expectedMove();
+  if (!u) {                       // off the model line (an accepted alternative): ask the engine
+    const h = (await call({ cmd: "hint", time: 0.5 })).hint; u = h && h.uci;
+  }
+  if (!u) return;
+  puzzle.hints++;
+  hint = { uci: u, san: "", fen: S.fen, fromOnly: puzzle.hints === 1 };
+  announce(puzzle.hints === 1 ? `${u.slice(0, 2)}의 기물을 움직여 보세요` : `정답: ${u.slice(0, 2)}에서 ${u.slice(2, 4)}`);
+  render();
+}
+$("puzzleRetry").onclick = () => puzzle && startPuzzle(puzzle.idx);
+$("puzzleNext").onclick = () => puzzle && startPuzzle((puzzle.idx + 1) % PUZZLES.length);
+$("puzzleHint").onclick = puzzleHint;
 
 // ---- hint ----
 function drawArrow(sqs) {
