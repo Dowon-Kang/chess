@@ -424,7 +424,26 @@
    "done": "퀸이 '나이트 한 칸 거리'에서 킹을 가두는 모양을 기억해 두세요."},
   {"id": "kr", "type": "mate", "title": "킹 + 룩 체크메이트", "fen": "8/8/8/4k3/8/8/8/R3K3 w - - 0 1", "limit": 25,
    "text": "룩으로 한 줄을 막아 흑 킹을 가장자리로 몰고, 내 킹을 맞은편에 세운 뒤 룩으로 체크하면 메이트예요. 25수 안에 해 보세요. 막히면 💡 힌트를 써도 돼요.",
-   "done": "킹과 룩만으로도 반드시 이길 수 있어요. 끝내기의 기본기를 익혔어요!"}
+   "done": "킹과 룩만으로도 반드시 이길 수 있어요. 끝내기의 기본기를 익혔어요!"},
+  {"id": "fork", "type": "tactic", "title": "전술: 포크", "fen": "6k1/8/2r5/3N4/8/8/8/4K3 w - - 0 1", "sol": ["d5e7", "g8f7", "e7c6"], "accept": ["d5e7"], "steps": 2, "gain": 500,
+   "text": "포크는 한 기물이 두 개 이상을 동시에 공격하는 수예요. 나이트로 흑 킹과 룩을 한꺼번에 노려 보세요. 킹이 피하면 룩을 잡을 수 있어요. (2수)",
+   "wrong": "나이트가 체크하면서 c6의 룩도 함께 노리는 칸을 찾아보세요.",
+   "done": "체크와 함께 하는 포크는 상대가 킹부터 지켜야 해서 막을 수 없어요. 나이트 포크를 특히 조심하세요."},
+  {"id": "pin", "type": "tactic", "title": "전술: 핀", "fen": "6k1/8/8/3q4/8/1P6/8/4KB2 w - - 0 1", "sol": ["f1c4", "d5c4", "b3c4"], "accept": ["f1c4"], "steps": 2, "gain": 500,
+   "text": "핀은 기물을 그 뒤의 더 귀한 기물(특히 킹)과 한 줄에 묶어 못 움직이게 하는 거예요. 비숍으로 흑 퀸을 킹에 묶고, 다음 수에 이득을 챙기세요. (2수)",
+   "wrong": "흑 퀸과 킹이 같은 대각선에 있어요. 그 사이를 비숍으로 겨눠 보세요. 비숍이 설 칸은 폰이 지켜 줘요.",
+   "done": "킹에 묶인 기물은 줄을 벗어날 수 없어요. 퀸이 비숍을 잡아도 폰이 다시 잡아 크게 이득이에요."},
+  {"id": "skewer", "type": "tactic", "title": "전술: 스큐어", "fen": "6q1/8/8/3k4/8/8/8/3BK3 w - - 0 1", "sol": ["d1b3", "d5e5", "b3g8"], "accept": ["d1b3"], "steps": 2, "gain": 900,
+   "text": "스큐어는 핀의 반대예요. 앞의 귀한 기물(킹)을 공격해 비키게 하고, 뒤에 있던 기물을 잡아요. 비숍으로 체크해서 킹 뒤의 퀸을 노려 보세요. (2수)",
+   "wrong": "흑 킹과 퀸이 같은 대각선에 있어요. 킹 쪽 끝에서 그 대각선을 따라 체크해 보세요.",
+   "done": "킹은 체크를 피해야 하니 뒤에 있던 퀸이 드러났어요. 킹과 큰 기물을 한 줄에 두지 마세요."},
+  {"id": "discovered", "type": "tactic", "title": "전술: 디스커버드 어택", "fen": "8/3q4/8/7k/8/3N4/8/3RK3 w - - 0 1", "sol": ["d3f4", "h5h4", "d1d7"], "accept": ["d3f4"], "steps": 2, "gain": 900,
+   "text": "디스커버드 어택은 앞의 기물이 비켜서면서 뒤에 숨어 있던 기물의 공격이 열리는 수예요. 나이트가 체크하며 비키면 룩이 흑 퀸을 노려요. (2수)",
+   "wrong": "d1 룩 앞을 막고 있는 나이트를, 흑 킹을 체크하는 칸으로 옮겨 보세요.",
+   "done": "공격이 두 개가 동시에 생기니 상대는 하나밖에 막지 못해요. 체크와 함께라면 더 강해요."},
+  {"id": "backrank", "type": "mate", "title": "전술: 백랭크 메이트", "fen": "4r1k1/3q1ppp/8/8/8/8/4QPPP/4R1K1 w - - 0 1", "limit": 2,
+   "text": "흑 킹이 자기 폰에 갇혀 맨 뒷줄(백랭크)을 벗어날 수 없어요. 뒷줄을 지키는 기물을 희생으로 떼어 내고 2수 안에 체크메이트하세요.",
+   "done": "퀸을 내주고도 룩으로 메이트했어요! 뒷줄을 지키는 기물이 하나뿐이면 백랭크가 약점이 돼요."}
 ]</script>
 <div class="modal" id="pgnModal" hidden role="dialog" aria-modal="true" aria-labelledby="pgnTitle">
   <div class="card">
@@ -1081,6 +1100,7 @@ async function startLesson(i) {
   const L = LESSONS[i];
   lesson = { idx: i, t: 0, pieceSq: L.piece ? sqIdx(L.piece) : null, moves: 0, status: "play", msg: "" };
   S = (await call({ cmd: "new", fen: L.fen })).state;
+  lesson.startMat = materialFor("w");
   selected = null; hint = null; gameOverShown = true; resetReplay(); gameNo++;
   if (flipped) flipped = false;
   render(); clearThink();
@@ -1091,7 +1111,7 @@ function renderLesson() {
   if (!lesson) return;
   const L = LESSONS[lesson.idx], done = lessonsDone();
   $("lessonTitle").textContent = `${lesson.idx + 1}. ${L.title}`;
-  $("lessonProgress").textContent = L.type === "reach" ? `★ ${lesson.t} / ${L.targets.length}` : `${lesson.moves} / ${L.limit}수`;
+  $("lessonProgress").textContent = L.type === "reach" ? `★ ${lesson.t} / ${L.targets.length}` : `${lesson.moves} / ${L.type === "tactic" ? L.steps : L.limit}수`;
   const t = $("lessonText");
   t.className = "lesson-only lesson-text" + (lesson.status === "done" ? " done" : lesson.status === "fail" ? " fail" : "");
   t.textContent = lesson.status === "done" ? `잘했어요! ${L.done}` : lesson.status === "fail" ? lesson.msg : L.text;
@@ -1130,12 +1150,36 @@ async function lessonAfterMove(uci) {
     render();
     return;
   }
+  if (L.type === "tactic") return lessonTactic(L, uci);
   lesson.moves++;
   if (S.over) return S.outcome === "White wins by checkmate" ? lessonDone() : lessonFail(drawReason());
   if (lesson.moves >= L.limit) return lessonFail(L.limit === 1 ? "체크메이트가 아니에요. 흑 킹이 피할 칸이 없는 체크를 찾아보세요." : `${L.limit}수 안에 체크메이트하지 못했어요. 다시 해 보세요!`);
   await maybeAI();                                        // the engine moves the black king
   if (mode === "lesson" && S.over) lessonFail(drawReason());
   render();
+}
+// tactic lessons: the first move must be one of the verified answers; the last one must win the material
+async function lessonTactic(L, uci) {
+  const k = lesson.moves++;
+  const last = k === L.steps - 1;
+  if (k === 0 && !L.accept.includes(uci)) return lessonRetake(L.wrong);
+  if (last) return materialFor("w") - lesson.startMat >= L.gain - 100 ? lessonDone() : lessonRetake("아직 이득이 없어요. 지금 잡을 수 있는 기물을 찾아보세요.");
+  const reply = (S.moves || []).every((u, j) => u === L.sol[j]) ? L.sol[S.sans.length] : null;
+  thinking = true; render();
+  await new Promise((r) => setTimeout(r, 350));
+  try {
+    S = reply ? (await call({ cmd: "play", uci: reply })).state : (await call({ cmd: "ai", depth: 12, time: 0.5 })).state;
+  } finally { thinking = false; }
+  if (mode === "lesson" && S.over) return lessonFail(drawReason());
+  render();
+}
+async function lessonRetake(msg) {
+  lesson.status = "fail"; lesson.msg = msg; lesson.moves--;
+  playSound("loss"); announce(msg); render();
+  await new Promise((r) => setTimeout(r, 900));
+  if (!lesson || lesson.status !== "fail") return;
+  S = (await call({ cmd: "undo", n: 1 })).state;
+  lesson.status = "play"; selected = null; render();
 }
 function drawReason() {
   return S.outcome === "Draw by stalemate" ? "스테일메이트! 흑 킹이 둘 곳은 없지만 체크가 아니라 무승부예요. 킹에게 숨 쉴 칸을 남기면서 몰아 보세요."
