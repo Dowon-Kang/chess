@@ -29,6 +29,8 @@ def state():
         "captured": board.captured_pieces(),
         "startMove": start[0],
         "blackFirst": start[1],
+        "startFen": start_fen,                  # for autosave: start position + moves rebuild the game
+        "moves": [str(m) for m in played],
     })
 
 def _push(m):
@@ -68,6 +70,32 @@ def ai(depth, time_limit):
     m = choose_move(board, depth, time_limit if time_limit > 0 else None)
     _push(m)
     return state()
+
+def restore(fen, moves):
+    # Rebuild a saved game (start position + UCI moves) on a scratch board first;
+    # any illegal move rejects the save without touching the current game.
+    global board, sans, played, start_fen, start
+    new = Board(fen) if fen else Board()
+    if fen:
+        _check_position(new)
+    first = (new.fullmove, new.turn == "b")
+    new_sans, new_played = [], []
+    for uci in moves:
+        m = Move.from_uci(uci)
+        if m not in new.legal_moves():
+            raise ValueError("saved move is illegal: " + uci)
+        new_sans.append(new.san(m)); new_played.append(m); new.push(m)
+    board, sans, played = new, new_sans, new_played
+    start_fen = Board(fen).fen() if fen else None
+    start = first
+    return state()
+
+def hint(time_limit):
+    # Suggested move for the side to move; the board is left as it was (choose_move's contract).
+    m = choose_move(board, 12, time_limit)
+    if m is None:
+        return json.dumps(None)
+    return json.dumps({"uci": str(m), "san": board.san(m)})
 
 def undo(n):
     for _ in range(min(n, len(played))):
@@ -196,6 +224,8 @@ onmessage = async ({ data }) => {
     else if (data.cmd === "undo") out = { state: call(`undo(${data.n | 0})`) };
     else if (data.cmd === "frame") out = { frame: call(`frame(${data.n | 0})`) };
     else if (data.cmd === "pgnload") out = { state: call(`load_pgn(${q(data.text)})`) };
+    else if (data.cmd === "restore") out = { state: call(`restore(${data.fen ? q(data.fen) : "None"}, ${q(data.moves)})`) };
+    else if (data.cmd === "hint") out = { hint: call(`hint(${+data.time || 0.5})`) };
     else if (data.cmd === "pgn") out = { text: py.runPython(`pgn(${q(data.white)}, ${q(data.black)})`) };
     else throw new Error("unknown command: " + data.cmd);
     postMessage({ type: "result", id: data.id, ...out });
