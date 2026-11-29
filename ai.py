@@ -1,7 +1,8 @@
 """Alpha-beta chess move selection for the local engine."""
 
 from functools import lru_cache
-from random import Random
+from itertools import chain
+from random import Random, choice
 from time import monotonic
 
 from engine import Board, Move
@@ -30,10 +31,44 @@ _FORWARD_RANKS = (
     tuple(((1 << 64) - 1) ^ ((1 << (8 * (rank + 1))) - 1) for rank in range(8)),
 )
 _KING_ENDGAME = tuple(14 * (_CENTER[square // 8] + _CENTER[square % 8]) for square in range(64))
+_KING_LINES = tuple(
+    tuple(r == kr or f == kf or abs(r - kr) == abs(f - kf)
+          for r in range(8) for f in range(8))
+    for kr in range(8) for kf in range(8)
+)
+_OPENING_LINES = (
+    "e2e4 e7e5 g1f3 b8c6 f1b5 a7a6",
+    "e2e4 e7e5 g1f3 b8c6 f1c4 g8f6",
+    "e2e4 e7e5 g1f3 g8f6 f3e5 d7d6",
+    "e2e4 c7c5 g1f3 d7d6 d2d4 c5d4",
+    "e2e4 c7c5 g1f3 b8c6 d2d4 c5d4",
+    "e2e4 e7e6 d2d4 d7d5 b1c3 g8f6",
+    "e2e4 c7c6 d2d4 d7d5 b1c3 d5e4",
+    "d2d4 d7d5 c2c4 e7e6 b1c3 g8f6",
+    "d2d4 d7d5 c2c4 c7c6 g1f3 g8f6",
+    "d2d4 g8f6 c2c4 g7g6 b1c3 f8g7",
+    "d2d4 g8f6 c2c4 e7e6 b1c3 f8b4",
+    "c2c4 e7e5 b1c3 g8f6 g2g3 d7d5",
+    "g1f3 d7d5 g2g3 g8f6 f1g2 e7e6",
+)
 
 
 class _SearchTimeout(Exception):
     pass
+
+
+@lru_cache(maxsize=1)
+def _opening_book():
+    book = {}
+    for line in _OPENING_LINES:
+        board = Board()
+        for uci in line.split():
+            move = Move.from_uci(uci)
+            moves = book.setdefault(board.positions[-1], [])
+            if move not in moves:
+                moves.append(move)
+            board.push(move)
+    return book
 
 
 def _square_bonuses(piece, rank, file):
@@ -118,14 +153,20 @@ def _king_score(square, pawns, white, phase):
 
 
 def _evaluate(board):
-    """Return the score in centipawns from the side to move's perspective."""
+    score = _evaluate_squares(board.positions[-1][0])
+    return score if board.turn == "w" else -score
+
+
+@lru_cache(maxsize=16_384)
+def _evaluate_squares(squares):
+    """Return the static score from White's perspective."""
     score = 0
     phase = 0
     white_pawns = black_pawns = 0
     white_bishops = black_bishops = 0
     white_rooks = black_rooks = 0
     material = 0
-    for square, piece in enumerate(board.squares):
+    for square, piece in enumerate(squares):
         if piece is None:
             continue
         if piece == "K":
@@ -163,7 +204,7 @@ def _evaluate(board):
         distance = max(abs(better % 8 - worse % 8), abs(better // 8 - worse // 8))
         conversion = -_KING_ENDGAME[worse] + 12 * (7 - distance)
         score += conversion if material > 0 else -conversion
-    return score if board.turn == "w" else -score
+    return score
 
 
 def _victim(board, move):
@@ -184,6 +225,7 @@ def _zobrist_keys():
 _Z_PIECES, _Z_CASTLING, _Z_EP, _Z_BLACK = _zobrist_keys()
 
 
+@lru_cache(maxsize=16_384)
 def _zobrist(position):
     squares, turn, castling, ep = position
     key = _Z_BLACK if turn == "b" else 0
@@ -205,10 +247,8 @@ def _shift_mate_score(score, plies):
     return score
 
 
-def _ordered_moves(board, moves, killer=None, preferred=None):
+def _ordered_moves(board, moves, killer=None):
     def priority(move):
-        if preferred is not None and move == preferred:
-            return (4,)
         victim = _victim(board, move)
         if victim is None and move.promo is None:
             return (1,) if killer is not None and move == killer else (0,)
@@ -223,8 +263,34 @@ def _ordered_moves(board, moves, killer=None, preferred=None):
     return sorted(moves, key=priority, reverse=True)
 
 
+def _search_order(board, moves, killer, preferred):
+    """Try the table move before doing any sorting at a likely cutoff node."""
+    try:
+        moves.remove(preferred)
+    except ValueError:
+        pass
+    else:
+        yield preferred
+    yield from _ordered_moves(board, moves, killer)
+
+
 def _is_draw(board):
     return board.halfmove >= 100 or board.is_threefold() or board.is_insufficient_material()
+
+
+def _has_safe_pawn_push(squares, king_lines, white):
+    """Prove a legal move for a stand-pat cutoff without generating every move."""
+    pawn, step = ("P", 8) if white else ("p", -8)
+    start = 8
+    while True:
+        try:
+            square = squares.index(pawn, start, 56)
+        except ValueError:
+            return False
+        # Away from the king's lines, vacating the source cannot reveal a check.
+        if not king_lines[square] and squares[square + step] is None:
+            return True
+        start = square + 1
 
 
 def _search(board, depth, ply, alpha, beta, killers, deadline=None, table=None, history_key=0,
@@ -251,12 +317,21 @@ def _search(board, depth, ply, alpha, beta, killers, deadline=None, table=None, 
                 if (bound == _EXACT or (bound == _LOWER and score >= beta)
                         or (bound == _UPPER and score <= alpha)):
                     return score
+        else:
+            # Move hints are safe across histories. Scores still use the full key.
+            preferred = table.get(position_key)
 
     original_alpha = alpha
-    repeated = board.is_threefold()
-    draw = repeated or board.halfmove >= 100 or board.is_insufficient_material()
-    at_horizon = depth <= 0
-    captures_only = at_horizon and not board.in_check()
+    white = board.turn == "w"
+    enemy = not white
+    squares = board.squares
+    king = board.king_sq(white)
+    king_lines = _KING_LINES[king]
+    checked = board.is_attacked(king, enemy)
+    # Two returns to the same position need at least eight reversible plies.
+    repeated = board.halfmove >= 8 and board.is_threefold()
+    draw = repeated or board.halfmove >= 100 or (squares.count(None) >= 61 and board.is_insufficient_material())
+    captures_only = depth <= 0 and not checked
     best = -_MATE
     best_move = None
     if captures_only and not draw:
@@ -265,30 +340,44 @@ def _search(board, depth, ply, alpha, beta, killers, deadline=None, table=None, 
 
     # Even a stand-pat cutoff needs one legal move to rule out stalemate.
     probe_only = draw or (captures_only and (alpha >= beta or depth <= -_QUIESCENCE_DEPTH))
+    draw_score = (repetition_penalty if ply % 2 else -repetition_penalty) if repeated else 0
+    if probe_only and not checked:
+        if draw and draw_score == 0:
+            return 0  # Stalemate and the other draws have the same score.
+        if _has_safe_pawn_push(squares, king_lines, white):
+            return draw_score if draw else best
+
     moves = board.pseudo_moves()
     if not probe_only:
-        if depth > 0:
-            moves = _ordered_moves(board, moves, killers.get(ply), preferred)
+        if captures_only:
+            captures, quiet = [], []
+            for move in moves:
+                (captures if _victim(board, move) is not None else quiet).append(move)
+            moves = chain(_ordered_moves(board, captures), quiet)
         else:
-            moves = _ordered_moves(board, moves)
+            killer = killers.get(ply) if depth > 0 else None
+            moves = (_search_order(board, moves, killer, preferred) if preferred is not None
+                     else _ordered_moves(board, moves, killer))
 
-    white = board.turn == "w"
     has_legal_move = False
     for move in moves:
-        capture = _victim(board, move) is not None
+        victim = squares[move.to]
+        en_passant = victim is None and move.to == board.ep and squares[move.frm] in "Pp"
+        capture = victim is not None or en_passant
         search_move = not probe_only and (capture or not captures_only)
+        must_check = checked or king_lines[move.frm] or en_passant
+        if not search_move and not must_check:
+            return draw_score if draw else best
+
         board.push(move, _record=search_move)
         try:
-            if board.is_attacked(board.king_sq(white), not white):
+            if must_check and board.is_attacked(move.to if move.frm == king else king, enemy):
                 continue
             has_legal_move = True
             if draw:
-                if repeated:
-                    # The penalty belongs to the root side, regardless of whose turn it is here.
-                    return repetition_penalty if ply % 2 else -repetition_penalty
-                return 0
+                return draw_score
             if not search_move:
-                break  # Captures precede quiet moves at the horizon.
+                break  # Captures precede other moves at the horizon.
             score = -_search(board, depth - 1, ply + 1, -beta, -alpha, killers,
                              deadline, table, history_key, repetition_penalty)
         finally:
@@ -303,7 +392,7 @@ def _search(board, depth, ply, alpha, beta, killers, deadline=None, table=None, 
             break
     if not has_legal_move:
         # Prefer delivering mate sooner and delaying an unavoidable loss.
-        best = ply - _MATE if board.in_check() else 0
+        best = ply - _MATE if checked else 0
     if key is not None:
         bound = _LOWER if best >= beta else _UPPER if best <= original_alpha else _EXACT
         if entry is None:
@@ -312,6 +401,8 @@ def _search(board, depth, ply, alpha, beta, killers, deadline=None, table=None, 
             can_store = depth > entry[0] or (depth == entry[0] and (bound == _EXACT or entry[2] != _EXACT))
         if can_store:
             table[key] = (depth, _shift_mate_score(best, ply), bound, best_move)
+            if best_move is not None and len(table) < _TT_CAPACITY:
+                table[position_key] = best_move
     return best
 
 
@@ -319,6 +410,7 @@ def _search_root(board, moves, depth, table, history_key, repetition_penalty, de
     killers = {}
     best_move = moves[0]
     best_score = -_MATE
+
     allow_reduction = depth >= 2 and not board.in_check()
     for index, move in enumerate(moves):
         reduce = (allow_reduction and index >= 8 and abs(best_score) < _MATE_THRESHOLD
@@ -342,7 +434,7 @@ def _search_root(board, moves, depth, table, history_key, repetition_penalty, de
 
 
 def choose_move(board: Board, depth: int = 3, time_limit: float | None = None) -> Move | None:
-    """Return a best legal move, or None when the game is over.
+    """Return a legal book or search move, or None when the game is over.
 
     A time limit in seconds enables iterative deepening. If depth one cannot
     finish in time, return the first ordered legal move.
@@ -351,6 +443,13 @@ def choose_move(board: Board, depth: int = 3, time_limit: float | None = None) -
     moves = board.legal_moves()
     if not moves or _is_draw(board):
         return None
+
+    if board.fullmove <= 3:
+        book_moves = _opening_book().get(board.positions[-1], ())
+        if book_moves:
+            legal_book_moves = [move for move in moves if move in book_moves]
+            if legal_book_moves:
+                return choice(legal_book_moves)
 
     moves = _ordered_moves(board, moves)
     depth = max(1, depth)
@@ -376,6 +475,13 @@ def choose_move(board: Board, depth: int = 3, time_limit: float | None = None) -
 
 
 if __name__ == "__main__":
+    for line in _OPENING_LINES:
+        opening = Board()
+        for uci in line.split():
+            move = Move.from_uci(uci)
+            assert move in opening.legal_moves(), (line, uci)
+            opening.push(move)
+
     board = Board()
     squares = board.squares[:]
     positions = board.positions[:]
