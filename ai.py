@@ -256,9 +256,18 @@ def _is_draw(board):
     return board.halfmove >= 100 or board.is_threefold() or board.is_insufficient_material()
 
 
+def _opponent_can_promote_quietly(board):
+    pawn, start, step = ("p", 8, -8) if board.turn == "w" else ("P", 48, 8)
+    squares = board.squares
+    for square in range(start, start + 8):
+        if squares[square] == pawn and squares[square + step] is None:
+            return True
+    return False
+
+
 def _search(board, depth, ply, alpha, beta, killers, deadline=None, table=None, history_key=0,
             repetition_penalty=0):
-    """Search captures at the horizon and allow all legal replies to check."""
+    """Search captures and promotions at the horizon, with replies to urgent threats."""
     if deadline is not None and monotonic() >= deadline:
         raise _SearchTimeout
 
@@ -285,15 +294,17 @@ def _search(board, depth, ply, alpha, beta, killers, deadline=None, table=None, 
     repeated = board.is_threefold()
     draw = repeated or board.halfmove >= 100 or board.is_insufficient_material()
     at_horizon = depth <= 0
-    captures_only = at_horizon and not board.in_check()
+    # Standing pat would miss a promotion the opponent can make after a quiet reply.
+    promotion_threat = depth == 0 and not draw and _opponent_can_promote_quietly(board)
+    tactical_only = at_horizon and not promotion_threat and not board.in_check()
     best = -_MATE
     best_move = None
-    if captures_only and not draw:
+    if tactical_only and not draw:
         best = _evaluate(board)
         alpha = max(alpha, best)
 
     # Even a stand-pat cutoff needs one legal move to rule out stalemate.
-    probe_only = draw or (captures_only and (alpha >= beta or depth <= -_QUIESCENCE_DEPTH))
+    probe_only = draw or (tactical_only and (alpha >= beta or depth <= -_QUIESCENCE_DEPTH))
     moves = board.pseudo_moves()
     if not probe_only:
         if depth > 0:
@@ -305,7 +316,7 @@ def _search(board, depth, ply, alpha, beta, killers, deadline=None, table=None, 
     has_legal_move = False
     for move in moves:
         capture = _victim(board, move) is not None
-        search_move = not probe_only and (capture or not captures_only)
+        search_move = not probe_only and (capture or move.promo is not None or not tactical_only)
         board.push(move, _record=search_move)
         try:
             if board.is_attacked(board.king_sq(white), not white):
@@ -317,7 +328,7 @@ def _search(board, depth, ply, alpha, beta, killers, deadline=None, table=None, 
                     return repetition_penalty if ply % 2 else -repetition_penalty
                 return 0
             if not search_move:
-                break  # Captures precede quiet moves at the horizon.
+                break  # Captures and promotions precede other quiet moves at the horizon.
             score = -_search(board, depth - 1, ply + 1, -beta, -alpha, killers,
                              deadline, table, history_key, repetition_penalty)
         finally:
@@ -356,11 +367,10 @@ def _search_root(board, moves, depth, table, history_key, repetition_penalty, de
         board.push(move)
         try:
             if reduce:
-                # A reduced search can misjudge a close quiet move by a tempo.
-                threshold = best_score - 30
-                score = -_search(board, depth - 2, 1, -threshold - 1, -threshold, killers,
+                # A late quiet move that beats the incumbent needs a full-depth search.
+                score = -_search(board, depth - 2, 1, -best_score - 1, -best_score, killers,
                                  deadline, table, history_key, repetition_penalty)
-                if score <= threshold:
+                if score <= best_score:
                     continue
             score = -_search(board, depth - 1, 1, -_MATE, -best_score, killers,
                              deadline, table, history_key, repetition_penalty)
@@ -450,5 +460,10 @@ if __name__ == "__main__":
     assert _search(repeat, 0, 1, -_MATE, _MATE, {}) == 0
     assert _search(repeat, 0, 1, -_MATE, _MATE, {},
                    repetition_penalty=_REPETITION_PENALTY) == _REPETITION_PENALTY
+
+    promotion = Board("8/4P3/7k/8/8/8/8/6K1 w - - 0 1")
+    threat = Board("7k/8/8/8/8/8/p7/7K w - - 0 1")
+    assert _search(promotion, 0, 0, -_MATE, _MATE, {}) > 700
+    assert _search(threat, 0, 0, -_MATE, _MATE, {}) < -700
 
     print("Self-test passed.")
