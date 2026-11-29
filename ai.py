@@ -13,6 +13,7 @@ _MATE_THRESHOLD = _MATE - 1_000
 _QUIESCENCE_DEPTH = 4
 _TT_CAPACITY = 32_768
 _REPETITION_PENALTY = 80
+_LOSS_LABELS = ((10, "best"), (50, "good"), (100, "inaccuracy"), (250, "mistake"))
 _EXACT, _LOWER, _UPPER = range(3)
 _CENTER = (-3, -2, -1, 0, 0, -1, -2, -3)
 _PAWN_ADVANCE = (0, 0, 3, 8, 15, 24, 34, 0)
@@ -573,6 +574,91 @@ def evaluate_position(board: Board) -> int:
     return score if board.turn == "w" else -score
 
 
+def _static_move_analysis(board, moves, played):
+    """Compare legal successors when even the first search cannot finish."""
+    best, best_score = played, -_MATE
+    for move in moves:
+        board.push(move)
+        try:
+            score = -_evaluate(board)
+        finally:
+            board.pop()
+        if move == played:
+            played_score = score
+        if score > best_score:
+            best, best_score = move, score
+    return best, best_score, played_score, None
+
+
+def analyze_move(board: Board, move: Move, time_limit: float = 0.3) -> dict:
+    """Compare a legal move to the best move at the same completed search depth."""
+    deadline = monotonic() + time_limit
+    moves = board.legal_moves()
+    if move not in moves or _is_draw(board):
+        raise ValueError("analyze_move requires a legal move in an ongoing game")
+
+    table = {}
+    position_key = _zobrist(board.positions[-1])
+    history_key = sum(_zobrist(position) for position in board.positions[-board.halfmove - 1:-1])
+    root_key = (position_key, board.halfmove, history_key)
+    child_history = history_key + position_key
+    analysis = None
+    for depth in range(1, 13):
+        if monotonic() >= deadline:
+            break
+        killers = {}
+        try:
+            # A full window at the root stores both the exact score and its move.
+            best_score = _search(board, depth, 0, -_MATE, _MATE, killers, deadline, table, history_key)
+            best = table[root_key][3]
+            played_score = best_score
+            reply_victim = None
+            if best != move:
+                board.push(move)
+                try:
+                    played_score = -_search(board, depth - 1, 1, -_MATE, _MATE, killers,
+                                            deadline, table, child_history)
+                    if depth > 1:
+                        child_key = (_zobrist(board.positions[-1]), board.halfmove,
+                                     child_history if board.halfmove else 0)
+                        reply = table.get(child_key)
+                        if reply and reply[0] == depth - 1 and reply[2] == _EXACT and reply[3] is not None:
+                            reply_victim = _victim(board, reply[3])
+                finally:
+                    board.pop()
+        except _SearchTimeout:
+            break
+        analysis = best, best_score, played_score, reply_victim
+        if len(moves) == 1 or (abs(best_score) >= _MATE_THRESHOLD and abs(played_score) >= _MATE_THRESHOLD):
+            break
+
+    if analysis is None:
+        analysis = _static_move_analysis(board, moves, move)
+    best, best_score, played_score, reply_victim = analysis
+    loss = max(0, best_score - played_score)
+    label = next((name for limit, name in _LOSS_LABELS if loss <= limit), "blunder")
+    reasons = []
+    if loss > 100 and reply_victim is not None and _MATERIAL[reply_victim.lower()] >= 300:
+        reasons.append("hangs_piece")
+    if best_score >= _MATE_THRESHOLD > played_score:
+        reasons.append("misses_mate")
+    if played_score <= -_MATE_THRESHOLD < best_score:
+        reasons.append("allows_mate")
+    if loss > 50 and best != move and _victim(board, best) is not None:
+        reasons.append("misses_capture")
+
+    sign = 1 if board.turn == "w" else -1
+    return {
+        "best": str(best),
+        "best_san": board.san(best),
+        "eval_before": sign * best_score,
+        "eval_after": sign * played_score,
+        "loss": loss,
+        "label": label,
+        "reasons": reasons,
+    }
+
+
 if __name__ == "__main__":
     for line in _OPENING_LINES:
         opening = Board()
@@ -612,5 +698,26 @@ if __name__ == "__main__":
     assert _search(repeat, 0, 1, -_MATE, _MATE, {}) == 0
     assert _search(repeat, 0, 1, -_MATE, _MATE, {},
                    repetition_penalty=_REPETITION_PENALTY) == _REPETITION_PENALTY
+
+    fools_mate = Board()
+    for uci in ("f2f3", "e7e5"):
+        fools_mate.push(Move.from_uci(uci))
+    blunders = (
+        (Board("7k/8/8/8/7r/8/3Q4/K7 w - - 0 1"), "d2f4", "hangs_piece"),
+        (Board("7k/8/8/8/4Q2r/8/8/K7 b - - 0 1"), "h8g8", "misses_capture"),
+        (Board("7k/4Q3/6K1/8/8/8/8/8 w - - 0 1"), "e7f7", "misses_mate"),
+        (fools_mate, "g2g4", "allows_mate"),
+    )
+    for position, uci, reason in blunders:
+        snapshot = position.fen(), position.history[:], position.positions[:]
+        report = analyze_move(position, Move.from_uci(uci))
+        assert report["label"] == "blunder" and reason in report["reasons"], report
+        assert report["best_san"] == position.san(Move.from_uci(report["best"]))
+        sign = 1 if position.turn == "w" else -1
+        assert report["loss"] == sign * (report["eval_before"] - report["eval_after"]) > 250
+        assert (position.fen(), position.history, position.positions) == snapshot
+
+    mating_move = analyze_move(blunders[2][0], Move.from_uci("e7g7"))
+    assert mating_move["loss"] == 0 and mating_move["label"] == "best" and not mating_move["reasons"]
 
     print("Self-test passed.")
