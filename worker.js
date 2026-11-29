@@ -66,8 +66,8 @@ def play(uci):
     _push(m)
     return state()
 
-def ai(depth, time_limit):
-    m = choose_move(board, depth, time_limit if time_limit > 0 else None)
+def ai(depth, time_limit, skill=0):
+    m = choose_move(board, depth, time_limit if time_limit > 0 else None, skill if skill > 0 else None)
     _push(m)
     return state()
 
@@ -237,7 +237,7 @@ onmessage = async ({ data }) => {
     let out;
     if (data.cmd === "new") out = { state: call(`new_game(${data.fen ? q(data.fen) : "None"})`) };
     else if (data.cmd === "play") out = { state: call(`play(${q(data.uci)})`) };
-    else if (data.cmd === "ai") out = { state: call(`ai(${data.depth | 0}, ${+data.time || 0})`) };
+    else if (data.cmd === "ai") out = { state: call(`ai(${data.depth | 0}, ${+data.time || 0}, ${data.skill | 0})`) };
     else if (data.cmd === "undo") out = { state: call(`undo(${data.n | 0})`) };
     else if (data.cmd === "frame") out = { frame: call(`frame(${data.n | 0})`) };
     else if (data.cmd === "pgnload") out = { state: call(`load_pgn(${q(data.text)})`) };
