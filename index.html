@@ -218,6 +218,9 @@
   :root:not(.mode-game) .game-only, :root:not(.mode-lesson) .lesson-only,
   :root:not(.mode-puzzle) .puzzle-only, :root.mode-puzzle .no-puzzle { display: none !important; }
   .puzzle-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
+  .daily { width: 100%; margin-bottom: 6px; }
+  .daily.done { background: var(--accent-fill); color: var(--on-accent); }
+  .streak { font-size: 13px; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
   .pfilter { display: flex; gap: 8px; margin-bottom: 6px; }
   .pfilter label { flex: 1; display: flex; flex-direction: column; gap: 3px; margin: 0; }
   .pfilter select { font: inherit; font-size: 13px; padding: 5px; background: var(--btn, transparent); color: inherit; border: 1px solid currentColor; border-radius: 6px; }
@@ -328,6 +331,8 @@
       <button id="puzzleRetry">↺ 다시</button><button id="puzzleHint">💡 힌트</button><button id="puzzleNext" class="primary">다음 ▶</button>
     </div>
     <div class="puzzle-only">
+      <button id="dailyBtn" class="daily">📅 오늘의 퍼즐</button>
+      <div class="streak" id="puzzleStreak" aria-live="polite"></div>
       <div class="pfilter">
         <label>난이도 <select id="puzzleLevel"><option value="">전체</option><option>입문</option><option>초급</option><option>중급</option></select></label>
         <label>테마 <select id="puzzleCat"><option value="">전체</option><option>메이트</option><option>포크</option><option>핀</option><option>스큐어</option><option>디스커버드</option></select></label>
@@ -1248,24 +1253,60 @@ function setPuzzleFilter() {
 }
 $("puzzleLevel").value = pfilter.level; $("puzzleCat").value = pfilter.cat;
 $("puzzleLevel").onchange = $("puzzleCat").onchange = setPuzzleFilter;
+// ---- daily puzzle + streaks ----
+const DAILY_KEY = "chess.daily", STREAK_KEY = "chess.streak";
+const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const today = () => window.__fakeToday || ymd(new Date());
+const dayBefore = (s) => { const [y, m, d] = s.split("-").map(Number); return ymd(new Date(y, m - 1, d - 1)); };
+const dayNum = (s) => { const [y, m, d] = s.split("-").map(Number); return Math.round(Date.UTC(y, m - 1, d) / 864e5); };
+const dailyIdx = () => (dayNum(today()) * 7) % PUZZLES.length;          // 7 is coprime with the count: every puzzle comes round
+const readJSON = (k, dflt) => { try { return JSON.parse(localStorage.getItem(k)) || dflt; } catch { return dflt; } };
+const writeJSON = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+function dailyState() {      // the day streak survives only if the last daily solve was today or yesterday
+  const d = readJSON(DAILY_KEY, { last: "", streak: 0, best: 0 });
+  if (d.last !== today() && d.last !== dayBefore(today())) d.streak = 0;
+  return d;
+}
+function recordSolve(clean) {
+  const st = readJSON(STREAK_KEY, { cur: 0, best: 0 });
+  st.cur = clean ? st.cur + 1 : 0; st.best = Math.max(st.best, st.cur); writeJSON(STREAK_KEY, st);
+  if (puzzle.daily) {
+    const d = readJSON(DAILY_KEY, { last: "", streak: 0, best: 0 });
+    if (d.last !== today()) {
+      d.streak = d.last === dayBefore(today()) ? d.streak + 1 : 1; d.last = today(); d.best = Math.max(d.best, d.streak);
+      writeJSON(DAILY_KEY, d);
+    }
+  }
+}
+function breakStreak() { const st = readJSON(STREAK_KEY, { cur: 0, best: 0 }); if (st.cur) { st.cur = 0; writeJSON(STREAK_KEY, st); } }
+function renderStreak() {
+  const d = dailyState(), st = readJSON(STREAK_KEY, { cur: 0, best: 0 }), doneToday = d.last === today();
+  const b = $("dailyBtn");
+  b.textContent = doneToday ? "📅 오늘의 퍼즐 ✓ 완료" : "📅 오늘의 퍼즐";
+  b.classList.toggle("done", doneToday);
+  b.setAttribute("aria-current", !!(puzzle && puzzle.daily));
+  $("puzzleStreak").textContent = `🔥 매일 연속 ${d.streak}일 (최고 ${d.best}) · ✅ 연속 정답 ${st.cur} (최고 ${st.best})`;
+}
+$("dailyBtn").onclick = () => startPuzzle(dailyIdx(), true);
 const puzzleGoal = (q) => q.kind === "mate1" ? "1수 만에 체크메이트하세요" : q.kind === "mate2" ? "2수 만에 체크메이트하세요 (상대 응수 포함)"
   : "기물 이득을 보는 수를 찾으세요" + (q.steps > 1 ? ` (${q.steps}수)` : "");
 
-async function startPuzzle(i) {
+async function startPuzzle(i, daily = false) {
   if (thinking || busy) return;
   const q = PUZZLES[i];
   S = (await call({ cmd: "new", fen: q.fen })).state;
   myColor = S.turn; flipped = false;
-  puzzle = { idx: i, k: 0, status: "play", hints: 0, msg: "", startMat: materialFor(S.turn) };
+  puzzle = { idx: i, k: 0, status: "play", hints: 0, msg: "", startMat: materialFor(S.turn), daily: daily || i === dailyIdx() };
   selected = null; hint = null; gameOverShown = true; resetReplay(); gameNo++;
   render(); clearThink();
-  announce(`퍼즐 ${i + 1}. ${q.theme}. ${myColor === "w" ? "백" : "흑"} 차례. ${puzzleGoal(q)}`);
+  announce(`${puzzle.daily ? "오늘의 퍼즐. " : ""}퍼즐 ${i + 1}. ${q.theme}. ${myColor === "w" ? "백" : "흑"} 차례. ${puzzleGoal(q)}`);
 }
 
 function renderPuzzle() {
   if (!puzzle) return;
   const q = PUZZLES[puzzle.idx], solved = puzzlesSolved();
-  $("puzzleTitle").textContent = `퍼즐 ${puzzle.idx + 1} · ${q.theme}`;
+  $("puzzleTitle").textContent = `${puzzle.daily ? "📅 " : ""}퍼즐 ${puzzle.idx + 1} · ${q.theme}`;
+  renderStreak();
   const inF = PUZZLES.filter(puzzleMatches);
   $("puzzleProgress").textContent = `${q.level} · 푼 퍼즐 ${inF.filter((x) => solved[x.id]).length} / ${inF.length}`;
   const t = $("puzzleText");
@@ -1326,7 +1367,7 @@ async function puzzleAfterMove(uci) {
   hint = null; render();
 }
 async function puzzleWrong(q, k) {
-  puzzle.status = "wrong";
+  puzzle.status = "wrong"; puzzle.missed = true; breakStreak();
   puzzle.msg = q.kind.startsWith("mate") && k === (q.kind === "mate1" ? 0 : 1) ? "체크메이트가 아니에요. 다른 수를 찾아보세요!" :
                k === 0 ? "그 수는 정답이 아니에요. 상대의 기물이나 킹을 동시에 노리는 수를 찾아보세요!" : "아직 이득이 충분하지 않아요. 다시 생각해 보세요!";
   playSound("loss"); announce(puzzle.msg); render();
@@ -1338,6 +1379,7 @@ function puzzleSolved() {
   puzzle.status = "solved"; hint = null;
   const solved = puzzlesSolved(), id = PUZZLES[puzzle.idx].id;
   solved[id] = { clean: !puzzle.hints || !!(solved[id] && solved[id].clean) };   // one clean solve is kept
+  recordSolve(!puzzle.hints && !puzzle.missed);
   try { localStorage.setItem(PUZZLE_KEY, JSON.stringify(solved)); } catch {}
   playSound("win"); announce(`정답이에요! ${S.sans.join(" ")}`); render();
 }
